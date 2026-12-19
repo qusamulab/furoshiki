@@ -16,6 +16,42 @@ uv run furoshiki sample.exe                 # single file
 uv run furoshiki -r ./samples -v            # recurse, show section / segment table
 uv run furoshiki -r ./samples --json        # JSON Lines output
 uv run furoshiki -r ./samples --only-flagged --fail-score 60   # exit 2 if any file scores >= 60
+uv run furoshiki -r ./samples -f html -o report.html          # HTML report
+uv run furoshiki -r ./samples -f sarif -o furoshiki.sarif     # SARIF for code scanning
+uv run furoshiki -r ./samples -f yara -o hunt.yar             # YARA hunting rules
+```
+
+## Output formats
+
+| `-f` | output | notes |
+|------|--------|-------|
+| `text` (default) | One block per file | `-v` adds details and the section / segment table |
+| `json` (`--json`) | JSON Lines, one `Report` per line | Streamed; see [JSON output](#json-output) |
+| `html` | A single self-contained page | Summary tiles, findings, details and an entropy bar per section. No JavaScript, no external resources, and every value from the scanned files is HTML-escaped |
+| `sarif` | SARIF 2.1.0 | One result per finding. Level is `error` / `warning` / `note` for packed / suspicious / clean files. Results carry a stable `partialFingerprints` value, because binaries have no lines to hash |
+| `yara` | YARA rules for packed / suspicious files | See below |
+
+### YARA hunting rules
+
+`-f yara` writes one rule per flagged file. Each rule matches the exact file
+(sha256) **or** files that share its packer shape:
+
+- **PE:** entry-point bytes, plus either the same imphash or the same set of section names
+- **ELF:** entry-point bytes, plus the same number of program headers
+- **APK:** sha256 only (APK contents are compressed, so byte patterns don't help)
+
+Entry-point operands that change between builds (`call` / `jmp` targets,
+immediates, RIP-relative and displacement operands) are replaced with `??`.
+For example, a rule generated from one UPX-packed program also matches a
+different program packed with the same UPX version. Review hits before acting on them.
+
+### GitHub code scanning
+
+```yaml
+- run: uvx --from git+https://github.com/qusamulab/furoshiki furoshiki -r dist/ -f sarif -o furoshiki.sarif
+- uses: github/codeql-action/upload-sarif@v3
+  with:
+    sarif_file: furoshiki.sarif
 ```
 
 Files that are not PE, ELF or APK are skipped silently when scanning directories.
@@ -66,11 +102,12 @@ file ─► formats.detect() ─┬─ PE  ─► parser ─► PEInfo  ─► r
 
 ```
 src/furoshiki/
-├── cli.py            # file / directory scanning, text and JSON output, CI exit code
+├── cli.py            # file / directory scanning, --format / --output, CI exit code
 ├── analyzer.py       # detect format, run it, score findings into a Report
 ├── report.py         # Finding, Region, Report, verdict thresholds
 ├── entropy.py        # Shannon entropy
 ├── errors.py         # UnsupportedFormatError
+├── output/           # text, json, html, sarif, yara writers
 └── formats/
     ├── base.py       # Format protocol, FormatResult, shared thresholds
     ├── pe/           # parser (pefile), model, rules, signatures, rich (Rich header)

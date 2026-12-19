@@ -19,7 +19,9 @@ class _ELF:
             findings=[f for rule in ELF_RULES for f in rule(info)],
             regions=[s.to_region(i) for i, s in enumerate(info.loads)],
             details={"machine": info.machine, "bits": 64 if info.is_64bit else 32,
-                     "interp": info.interp, "section_headers": info.shnum},
+                     "interp": info.interp, "program_headers": len(info.segments),
+                     "section_headers": info.shnum,
+                     "entry_bytes": info.ep_bytes[:16].hex() or None},
         )
 
     def analyze(self, data: bytes) -> FormatResult:

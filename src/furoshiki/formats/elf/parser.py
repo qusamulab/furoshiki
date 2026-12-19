@@ -72,6 +72,7 @@ class ElfInfo:
     interp: str | None = None
     header_bytes: bytes = b""
     tail_bytes: bytes = b""
+    ep_bytes: bytes = b""  # bytes at the entry point (file offset)
     file_entropy: float = 0.0
     data: bytes = field(default=b"", repr=False)
 
@@ -129,6 +130,13 @@ def parse(data: bytes) -> ElfInfo:
             if p_type == PT_INTERP:
                 interp = body.split(b"\x00", 1)[0].decode("latin-1", "replace")
 
+    ep_bytes = b""
+    for s in segments:
+        if s.p_type == PT_LOAD and s.vaddr <= e_entry < s.vaddr + s.filesz:
+            off = s.offset + (e_entry - s.vaddr)
+            ep_bytes = data[off:off + 64]
+            break
+
     return ElfInfo(
         sha256=hashlib.sha256(data).hexdigest(),
         size=len(data),
@@ -144,6 +152,7 @@ def parse(data: bytes) -> ElfInfo:
         interp=interp,
         header_bytes=data[:HEADER_READ],
         tail_bytes=data[-0x40:],
+        ep_bytes=ep_bytes,
         file_entropy=shannon(data),
         data=data,
     )

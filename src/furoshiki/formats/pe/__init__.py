@@ -8,6 +8,8 @@ from .model import PEInfo
 from .parser import NotPEError, parse
 from .rules import RULES
 
+ENTRY_BYTES = 16  # exported for YARA rule generation
+
 
 class _PE:
     name = "pe"
@@ -27,6 +29,7 @@ class _PE:
                 "imphash": info.imphash or None,
                 "rich_valid": info.rich.valid if info.rich else None,
                 "dotnet": info.is_dotnet,
+                "entry_bytes": info.ep_bytes[:ENTRY_BYTES].hex() or None,
             },
         )
 
