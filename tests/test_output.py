@@ -39,10 +39,36 @@ def hostile_report() -> Report:
 def test_html_summary_and_order(reports):
     doc = html.render(reports)
     assert doc.startswith("<!doctype html>")
-    assert '<div class="tile"><b>3</b>packed</div>' in doc
-    assert '<div class="tile"><b>3</b>clean</div>' in doc
+    assert '<label class="t-packed" for="f-packed"><b>3</b>packed</label>' in doc
+    assert '<label class="t-clean" for="f-clean"><b>3</b>clean</label>' in doc
+    assert '<label class="t-all" for="f-all"><b>6</b>all files</label>' in doc
     # packed files are listed (and expanded) before clean ones
     assert doc.index("cli-32.upx.exe") < doc.index("cli-64.exe<")
+    assert doc.count('<details class="card v v-packed"') == 3
+    assert doc.count(" open>") == 3
+
+
+def test_html_overview_links_to_cards(reports):
+    doc = html.render(reports)
+    for i in range(len(reports)):
+        assert f'href="#file-{i}"' in doc and f'id="file-{i}"' in doc
+
+
+def test_html_css_only_filters(reports):
+    doc = html.render(reports)
+    for v in ("all", "packed", "suspicious", "clean", "error"):
+        assert f'id="f-{v}"' in doc
+    assert "#f-packed:checked ~ .wrap .v:not(.v-packed)" in doc
+
+
+def test_html_rule_tooltips_and_entropy_threshold(reports):
+    doc = html.render(reports)
+    assert 'title="Entry point bytes match a packer stub"' in doc
+    assert 'title="packed threshold 7.2"' in doc
+
+
+def test_html_empty_state():
+    assert "No files to show." in html.render([])
 
 
 def test_html_escapes_untrusted_values():

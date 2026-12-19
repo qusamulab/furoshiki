@@ -16,10 +16,11 @@ DOCUMENT = ("html", "sarif", "yara")
 FORMATS = STREAMING + DOCUMENT
 
 
-def render_line(report: Report, fmt: str, color: bool = False, verbose: bool = False) -> str:
+def render_line(report: Report, fmt: str, color: bool = False, verbose: bool = False,
+                style: text.Style | None = None) -> str:
     if fmt == "json":
         return _json.dumps(report.to_dict(), ensure_ascii=False)
-    return text.render(report, color=color, verbose=verbose)
+    return text.render(report, color=color, verbose=verbose, style=style)
 
 
 def render_document(reports: list[Report], fmt: str) -> str:
