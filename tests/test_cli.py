@@ -61,9 +61,90 @@ def test_verbose_shows_details_and_regions(capsys):
     main([str(PE_FIXTURES / "cli-64.upx.exe"), "-v", "--no-color"])
     out = capsys.readouterr().out
     assert "imphash=" in out and "rich_valid=yes" in out
-    assert "sections:" in out and "UPX1" in out
+    assert "sections" in out and "UPX1" in out
 
 
 def test_unsupported_single_file_reports_error(samples, capsys):
     assert main([str(samples / "notes.txt")]) == 0
     assert "unsupported format" in capsys.readouterr().err
+
+
+# --- UX ------------------------------------------------------------------------
+
+def test_summary_counts_everything(samples, capsys):
+    main([str(samples), "-r", "--no-color", "--only-flagged"])
+    out = capsys.readouterr().out
+    summary = out.split("─" * 60)[-1] if "─" in out else out.split("-" * 60)[-1]
+    assert "2 packed" in summary and "3 clean" in summary
+    assert "1 skipped" in summary
+    assert "packers: UPX" in summary
+    assert "CLEAN" not in out.split(summary)[0]  # clean files hidden, but counted
+
+
+def test_quiet_has_no_summary(samples, capsys):
+    main([str(samples), "--no-color", "-q"])
+    assert "files in" not in capsys.readouterr().out
+
+
+def test_missing_path_exits_1(samples, capsys):
+    assert main([str(samples / "plain.exe"), str(samples / "nope.exe"), "--no-color"]) == 1
+    captured = capsys.readouterr()
+    assert "nope.exe: not found" in captured.err
+    assert "1 not found" in captured.out
+
+
+def test_fail_score_takes_precedence_over_missing(samples):
+    assert main([str(samples), "nope", "--fail-score", "60", "-q"]) == 2
+
+
+def test_no_paths_is_a_usage_error(capsys):
+    with pytest.raises(SystemExit) as e:
+        main([])
+    assert e.value.code == 2
+    assert "no files or directories given" in capsys.readouterr().err
+
+
+def test_explain_rule(capsys):
+    assert main(["--explain", "fr002", "--no-color"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith("FR002") and "+45 points" in out
+
+
+def test_explain_unknown_rule_suggests(capsys):
+    assert main(["--explain", "FR00", "--no-color"]) == 1
+    assert "did you mean" in capsys.readouterr().err
+
+
+def test_list_rules(capsys):
+    assert main(["--list-rules", "--no-color"]) == 0
+    out = capsys.readouterr().out
+    assert "PE" in out and "ELF" in out and "APK" in out and "FR241" in out
+
+
+def test_color_always_and_no_color_env(monkeypatch, capsys):
+    target = str(PE_FIXTURES / "cli-64.upx.exe")
+    main([target, "--color", "always"])
+    assert "\033[" in capsys.readouterr().out
+    monkeypatch.setenv("NO_COLOR", "1")
+    main([target])
+    assert "\033[" not in capsys.readouterr().out
+
+
+def test_output_file_confirmation(samples, tmp_path, capsys):
+    out = tmp_path / "r.html"
+    main([str(samples), "-f", "html", "-o", str(out)])
+    err = capsys.readouterr().err
+    assert f"wrote {out}" in err and "(4 of 4 files)" in err
+
+
+def test_help_has_examples_and_exit_codes(capsys):
+    with pytest.raises(SystemExit):
+        main(["--help"])
+    out = capsys.readouterr().out
+    assert "examples:" in out and "exit status:" in out and "60-100 packed" in out
+
+
+def test_single_missing_file_has_no_summary(capsys):
+    assert main(["nope.exe", "--no-color"]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == "" and "nope.exe: not found" in captured.err
