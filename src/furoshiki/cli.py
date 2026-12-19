@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -9,10 +8,8 @@ from pathlib import Path
 from . import __version__
 from .analyzer import analyze_file
 from .errors import UnsupportedFormatError
+from .output import DOCUMENT, FORMATS, render_document, render_line
 from .report import Report
-
-COLORS = {"packed": "\033[31m", "suspicious": "\033[33m", "clean": "\033[32m"}
-RESET = "\033[0m"
 
 
 def iter_files(paths: list[str], recursive: bool) -> Iterator[Path]:
@@ -27,75 +24,62 @@ def iter_files(paths: list[str], recursive: bool) -> Iterator[Path]:
             print(f"furoshiki: {raw}: not found", file=sys.stderr)
 
 
-def _fmt(v: object) -> str:
-    if v is None:
-        return "-"
-    if isinstance(v, bool):
-        return "yes" if v else "no"
-    if isinstance(v, dict):
-        return ",".join(f"{k}:{x}" for k, x in v.items()) or "-"
-    return str(v)
+def scan(paths: list[str], recursive: bool, quiet_unsupported: bool) -> Iterator[Report]:
+    for path in iter_files(paths, recursive):
+        try:
+            yield analyze_file(path)
+        except UnsupportedFormatError:
+            if not quiet_unsupported:
+                print(f"furoshiki: {path}: unsupported format (expected PE, ELF or APK)",
+                      file=sys.stderr)
+        except (OSError, ValueError) as e:
+            yield Report(str(path), "unknown", "", 0, "error", [], [], error=str(e))
 
 
-def render_text(r: Report, color: bool, verbose: bool) -> str:
-    if r.error:
-        return f"[error] {r.path}: {r.error}"
-    v = r.verdict.upper()
-    if color:
-        v = f"{COLORS[r.verdict]}{v}{RESET}"
-    packers = f"  [{', '.join(r.packers)}]" if r.packers else ""
-    lines = [f"{v:<10} {r.score:>3}/100  {r.path}{packers}"]
-    for f in r.findings:
-        lines.append(f"    +{f.score:<3} {f.rule_id} {f.title}: {f.detail}")
-    if verbose:
-        lines.append(f"    format={r.format}  sha256={r.sha256}")
-        if r.details:
-            lines.append("    " + "  ".join(f"{k}={_fmt(v)}" for k, v in r.details.items()))
-        if r.regions:
-            lines.append("    sections:" if r.format == "pe" else "    segments:")
-        for g in r.regions:
-            lines.append(f"      {g.name or '<noname>':<10} {g.perms} raw=0x{g.raw_size:<8x} "
-                         f"virt=0x{g.virtual_size:<8x} H={g.entropy:.2f}")
-    return "\n".join(lines)
-
-
-def main(argv: list[str] | None = None) -> int:
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         prog="furoshiki",
         description="Static packer/obfuscation detector for PE, ELF and APK files. "
                     "Reads files only; never executes them.")
     ap.add_argument("paths", nargs="+", help="files or directories")
     ap.add_argument("-r", "--recursive", action="store_true", help="recurse into directories")
-    ap.add_argument("--json", action="store_true", help="JSON Lines output")
+    ap.add_argument("-f", "--format", choices=FORMATS, default="text",
+                    help="output format (default: text)")
+    ap.add_argument("--json", action="store_const", const="json", dest="format",
+                    help="shorthand for --format json (JSON Lines)")
+    ap.add_argument("-o", "--output", metavar="FILE", help="write output to FILE")
     ap.add_argument("-v", "--verbose", action="store_true",
-                    help="show details and section / segment table")
+                    help="show details and section / segment table (text format)")
     ap.add_argument("--only-flagged", action="store_true", help="hide clean files")
     ap.add_argument("--fail-score", type=int, metavar="N",
                     help="exit 2 if any file scores >= N (for CI / pipelines)")
     ap.add_argument("--no-color", action="store_true")
     ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
-    args = ap.parse_args(argv)
+    return ap
 
-    color = sys.stdout.isatty() and not args.no_color
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    single_file = len(args.paths) == 1 and Path(args.paths[0]).is_file()
+    out = open(args.output, "w", encoding="utf-8") if args.output else sys.stdout
+    color = out is sys.stdout and sys.stdout.isatty() and not args.no_color
+
     worst = 0
-    for path in iter_files(args.paths, args.recursive):
-        try:
-            report = analyze_file(path)
-        except UnsupportedFormatError:
-            if len(args.paths) == 1 and Path(args.paths[0]).is_file():
-                print(f"furoshiki: {path}: unsupported format (expected PE, ELF or APK)",
-                      file=sys.stderr)
-            continue  # silently skip unsupported files when scanning directories
-        except (OSError, ValueError) as e:
-            report = Report(str(path), "unknown", "", 0, "error", [], [], error=str(e))
-
-        worst = max(worst, report.score)
-        if args.only_flagged and report.verdict == "clean":
-            continue
-        if args.json:
-            print(json.dumps(report.to_dict(), ensure_ascii=False))
-        else:
-            print(render_text(report, color, args.verbose))
+    collected: list[Report] = []
+    try:
+        for report in scan(args.paths, args.recursive, quiet_unsupported=not single_file):
+            worst = max(worst, report.score)
+            if args.only_flagged and report.verdict == "clean":
+                continue
+            if args.format in DOCUMENT:
+                collected.append(report)
+            else:
+                print(render_line(report, args.format, color, args.verbose), file=out)
+        if args.format in DOCUMENT:
+            out.write(render_document(collected, args.format))
+    finally:
+        if out is not sys.stdout:
+            out.close()
 
     if args.fail_score is not None and worst >= args.fail_score:
         return 2
