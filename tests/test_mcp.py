@@ -1,0 +1,132 @@
+"""MCP server: tools, root sandboxing and a real stdio round trip."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import shutil
+import sys
+
+import pytest
+
+pytest.importorskip("mcp")
+
+from mcp import Client, StdioServerParameters  # noqa: E402
+
+from furoshiki.catalog import RULES  # noqa: E402
+from furoshiki.mcp_server import create_server  # noqa: E402
+
+from helpers import FIXTURES, PE_FIXTURES  # noqa: E402
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+async def call(server, tool: str, args: dict):
+    async with Client(server) as c:
+        return await c.call_tool(tool, args)
+
+
+def payload(result):
+    assert not result.is_error, result.content[0].text
+    return json.loads(result.content[0].text)
+
+
+@pytest.fixture
+def server():
+    return create_server([FIXTURES])
+
+
+def test_lists_all_tools_as_read_only(server):
+    async def go():
+        async with Client(server) as c:
+            return (await c.list_tools()).tools
+    tools = run(go())
+    assert {t.name for t in tools} == {"scan_file", "scan_directory", "list_rules",
+                                       "explain_rule", "generate_yara"}
+    assert all(t.annotations.read_only_hint for t in tools)
+    assert all(t.description for t in tools)
+
+
+def test_scan_file_relative_to_root(server):
+    r = payload(run(call(server, "scan_file", {"path": "pe/cli-64.upx.exe"})))
+    assert r["verdict"] == "packed" and r["packers"] == ["UPX"]
+    assert r["regions"]
+
+
+def test_scan_file_absolute_path(server):
+    r = payload(run(call(server, "scan_file", {"path": str(FIXTURES / "apk" / "shorty.apk")})))
+    assert r["format"] == "apk" and r["verdict"] == "clean"
+
+
+@pytest.mark.parametrize("path", ["/etc/passwd", "../../pyproject.toml", "~/.ssh/id_rsa"])
+def test_paths_outside_root_are_rejected(server, path):
+    r = run(call(server, "scan_file", {"path": path}))
+    assert r.is_error
+    assert "outside the allowed roots" in r.content[0].text
+
+
+def test_symlink_cannot_escape_root(tmp_path):
+    root = tmp_path / "root"
+    root.mkdir()
+    secret = tmp_path / "secret.exe"
+    shutil.copy(PE_FIXTURES / "cli-64.exe", secret)
+    (root / "link.exe").symlink_to(secret)
+    r = run(call(create_server([root]), "scan_file", {"path": "link.exe"}))
+    assert r.is_error and "outside the allowed roots" in r.content[0].text
+
+
+def test_unsupported_and_missing_files(server, tmp_path):
+    r = run(call(server, "scan_file", {"path": "README.md"}))
+    assert r.is_error and "unsupported format" in r.content[0].text
+    r = run(call(server, "scan_file", {"path": "nope.exe"}))
+    assert r.is_error and "not found" in r.content[0].text
+
+
+def test_scan_directory_counts_and_filters(server):
+    r = payload(run(call(server, "scan_directory", {"path": ".", "recursive": True})))
+    assert r["counts"]["packed"] == 4
+    assert r["counts"]["clean"] == 4
+    assert r["counts"]["unsupported"] == 1  # README.md
+    assert {d["verdict"] for d in r["reports"]} == {"packed"}
+    assert all("regions" not in d for d in r["reports"])
+    scores = [d["score"] for d in r["reports"]]
+    assert scores == sorted(scores, reverse=True)
+
+
+def test_scan_directory_max_files(server):
+    r = payload(run(call(server, "scan_directory",
+                         {"path": "pe", "max_files": 2, "only_flagged": False})))
+    assert r["files_read"] == 2 and r["truncated"] is True
+
+
+def test_list_and_explain_rules(server):
+    rules = payload(run(call(server, "list_rules", {"format": "elf"})))["rules"]
+    assert rules and all(r["format"] == "elf" for r in rules)
+    info = payload(run(call(server, "explain_rule", {"rule_id": "fr002"})))
+    assert info["id"] == "FR002" and info["points"] == RULES["FR002"].points
+    assert run(call(server, "explain_rule", {"rule_id": "FR999"})).is_error
+
+
+def test_generate_yara(server):
+    r = run(call(server, "generate_yara", {"paths": ["pe/cli-64.upx.exe", "pe/cli-64.exe"]}))
+    assert not r.is_error
+    text = r.content[0].text
+    assert text.count("\nrule ") == 1 and 'import "pe"' in text
+
+
+def test_stdio_round_trip():
+    """Launch the real entry point as a subprocess and talk MCP over stdio."""
+    params = StdioServerParameters(
+        command=sys.executable,
+        args=["-m", "furoshiki.mcp_server", "--root", str(FIXTURES)],
+        env={"PYTHONPATH": os.pathsep.join(sys.path)},
+    )
+
+    async def go():
+        async with Client(params) as c:
+            return await c.call_tool("scan_file", {"path": "elf/ninja.upx.elf"})
+    r = payload(run(go()))
+    assert r["format"] == "elf" and r["verdict"] == "packed"

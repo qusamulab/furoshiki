@@ -78,6 +78,52 @@ the file is a .NET assembly. For ELF it adds the machine, bitness, interpreter
 and section header count. For APK it adds the entry count, classes per DEX file
 and the number of native libraries and assets.
 
+## MCP server
+
+furoshiki can run as an [MCP](https://modelcontextprotocol.io) server, so an
+AI assistant can scan files for you ("is anything in ~/Downloads packed?").
+It needs Python 3.11+ and the `mcp` extra.
+
+```sh
+# Claude Code
+claude mcp add furoshiki -- uvx --from "furoshiki[mcp] @ git+https://github.com/qusamulab/furoshiki" \
+    furoshiki-mcp --root ~/samples
+
+# from a checkout
+uv sync --extra mcp
+uv run furoshiki-mcp --root ~/samples
+```
+
+Generic MCP client config (`mcpServers` JSON):
+
+```json
+{
+  "mcpServers": {
+    "furoshiki": {
+      "command": "uvx",
+      "args": ["--from", "furoshiki[mcp] @ git+https://github.com/qusamulab/furoshiki",
+               "furoshiki-mcp", "--root", "/path/to/samples"]
+    }
+  }
+}
+```
+
+| tool | what it does |
+|------|--------------|
+| `scan_file(path)` | Full report for one file |
+| `scan_directory(path, recursive=false, only_flagged=true, max_files=200)` | Counts per verdict plus reports, highest score first |
+| `list_rules(format=null)` | Every rule with its format and points |
+| `explain_rule(rule_id)` | What one rule checks |
+| `generate_yara(paths, include_clean=false)` | YARA hunting rules for the given files |
+
+Safety:
+
+- All tools are read-only and annotated as such. Files are parsed, never executed.
+- Tools can only read paths under `--root` (repeatable; default is the
+  directory the server starts in). Paths are resolved first, so `..` and
+  symlinks cannot escape a root.
+- `scan_directory` reads at most `max_files` files (hard limit 2000).
+
 ## Scoring
 
 Every rule that fires adds points. The total is capped at 100.
@@ -105,6 +151,8 @@ src/furoshiki/
 ├── cli.py            # file / directory scanning, --format / --output, CI exit code
 ├── analyzer.py       # detect format, run it, score findings into a Report
 ├── report.py         # Finding, Region, Report, verdict thresholds
+├── catalog.py        # every rule id with format, points and description
+├── mcp_server.py     # MCP server (furoshiki-mcp)
 ├── entropy.py        # Shannon entropy
 ├── errors.py         # UnsupportedFormatError
 ├── output/           # text, json, html, sarif, yara writers
@@ -219,7 +267,7 @@ The test suite only uses harmless files. See `tests/fixtures/README.md`.
 ## Development
 
 ```sh
-uv sync
+uv sync --all-extras
 uv run ruff check src tests
 uv run pytest
 uv run python -m furoshiki --help
