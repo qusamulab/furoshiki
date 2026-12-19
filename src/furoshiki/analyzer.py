@@ -26,7 +26,9 @@ def evaluate(info: PEInfo, path: str = "<memory>") -> Report:
     packers = sorted({f.packer for f in findings if f.packer})
     return Report(path=path, sha256=info.sha256, score=score,
                   verdict=verdict_for(score), packers=packers,
-                  findings=findings, sections=info.sections)
+                  findings=findings, sections=info.sections,
+                  imphash=info.imphash, is_dotnet=info.is_dotnet,
+                  rich_valid=info.rich.valid if info.rich else None)
 
 
 def analyze_bytes(data: bytes, path: str = "<memory>") -> Report:

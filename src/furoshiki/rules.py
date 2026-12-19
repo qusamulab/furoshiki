@@ -161,6 +161,27 @@ def tls_callbacks(info: PEInfo) -> list[Finding]:
     return []
 
 
+def rich_header_mismatch(info: PEInfo) -> list[Finding]:
+    r = info.rich
+    if r is None or r.valid:
+        return []
+    return [Finding("FR080", "Rich header checksum mismatch", 15,
+                    f"stored key 0x{r.key:08x} != computed 0x{r.computed:08x} "
+                    "(header edited or copied from another binary)")]
+
+
+def dotnet_obfuscator(info: PEInfo) -> list[Finding]:
+    if not info.is_dotnet:
+        return []
+    out, seen = [], set()
+    for marker, name in sig.DOTNET_MARKERS.items():
+        if name not in seen and marker in info.data:
+            seen.add(name)
+            out.append(Finding("FR090", ".NET obfuscator marker", 40,
+                               f"{name}: {marker.decode()}", packer=name))
+    return out
+
+
 RULES: list[Rule] = [
     known_section_names,
     ep_signature,
@@ -174,4 +195,6 @@ RULES: list[Rule] = [
     nonstandard_section_names,
     high_entropy_overlay,
     tls_callbacks,
+    rich_header_mismatch,
+    dotnet_obfuscator,
 ]

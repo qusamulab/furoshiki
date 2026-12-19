@@ -38,6 +38,9 @@ def render_text(r: Report, color: bool, verbose: bool) -> str:
     for f in r.findings:
         lines.append(f"    +{f.score:<3} {f.rule_id} {f.title}: {f.detail}")
     if verbose:
+        rich = {None: "absent", True: "valid", False: "MISMATCH"}[r.rich_valid]
+        lines.append(f"    sha256={r.sha256}")
+        lines.append(f"    imphash={r.imphash or '-'}  rich={rich}  .NET={'yes' if r.is_dotnet else 'no'}")
         lines.append("    sections:")
         for s in r.sections:
             flags = ("R" if s.characteristics & 0x40000000 else "-") + \

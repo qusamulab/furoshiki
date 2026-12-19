@@ -28,13 +28,14 @@ PACKED     100/100  a.exe  [UPX]
 ## 設計
 
 ```
-file ──► pe.parse() ──► PEInfo (純データ) ──► rules (12 個) ──► Finding[] ──► score / verdict
+file ──► pe.parse() ──► PEInfo (純データ) ──► rules (14 個) ──► Finding[] ──► score / verdict
          pefile 依存                         pefile 非依存              加算, 上限 100
 ```
 
 - `pe.py`: pefile で抽出し、`PEInfo` / `Section` に詰める (唯一 pefile に依存)
 - `rules.py`: `PEInfo -> list[Finding]` の純粋関数。単体テストが容易
 - `signatures.py`: セクション名、EP バイトパターン (`??` ワイルドカード)、ヘッダマーカー
+- `rich.py`: Rich ヘッダの復号とチェックサム再計算
 - `analyzer.py`: スコア合算と判定 (`clean` < 30 ≤ `suspicious` < 60 ≤ `packed`)
 - `cli.py`: ファイル/ディレクトリ走査、テキスト/JSON 出力、CI 用 exit code
 
@@ -59,11 +60,14 @@ file ──► pe.parse() ──► PEInfo (純データ) ──► rules (12 �
 | FR051 | 非標準のセクション名 | 5 |
 | FR060 | 高エントロピーのオーバーレイ | 10 |
 | FR070 | TLS コールバックあり | 5 |
+| FR080 | Rich ヘッダのチェックサム不一致 (ヘッダの改ざん・流用) | 15 |
+| FR090 | .NET 難読化ツールの痕跡 (ConfuserEx, Dotfuscator, SmartAssembly, Babel, Agile.NET など) | 40 |
 
 ## 限界
 
 - 静的なヒューリスティックなので誤検知・見逃しがあります。インストーラや
   署名つきファイル、圧縮リソースの多いファイルは点が上がりやすいです。
+- `-v` では sha256 / imphash / Rich ヘッダの検証結果 / .NET かどうかも表示します。
 - 現状は PE のみ (ELF/Mach-O 未対応)。
 - シグネチャは代表的なものだけです。`signatures.py` に追記して拡張してください。
 

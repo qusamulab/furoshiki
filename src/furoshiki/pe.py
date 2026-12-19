@@ -7,6 +7,7 @@ import hashlib
 import pefile
 
 from .entropy import shannon
+from . import rich
 from .model import PEInfo, Section
 
 EP_READ = 64
@@ -75,6 +76,15 @@ def parse(data: bytes) -> PEInfo:
     if tls is not None and tls.struct.AddressOfCallBacks:
         tls_callbacks = 1  # presence is what matters for scoring
 
+    try:
+        imphash = pe.get_imphash() if imports else ""
+    except Exception:
+        imphash = ""
+
+    com = pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_COM_DESCRIPTOR"]
+    dirs = pe.OPTIONAL_HEADER.DATA_DIRECTORY
+    is_dotnet = len(dirs) > com and dirs[com].VirtualAddress != 0
+
     return PEInfo(
         sha256=hashlib.sha256(data).hexdigest(),
         size=len(data),
@@ -88,4 +98,8 @@ def parse(data: bytes) -> PEInfo:
         overlay_entropy=shannon(overlay),
         tls_callbacks=tls_callbacks,
         file_entropy=shannon(data),
+        imphash=imphash,
+        rich=rich.parse(data),
+        is_dotnet=is_dotnet,
+        data=data,
     )

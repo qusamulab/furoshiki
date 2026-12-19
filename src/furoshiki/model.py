@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 
+from .rich import RichHeader
+
 # IMAGE_SCN_* characteristics
 SCN_CNT_CODE = 0x00000020
 SCN_MEM_EXECUTE = 0x20000000
@@ -48,6 +50,10 @@ class PEInfo:
     overlay_entropy: float = 0.0
     tls_callbacks: int = 0
     file_entropy: float = 0.0
+    imphash: str = ""
+    rich: RichHeader | None = None
+    is_dotnet: bool = False
+    data: bytes = field(default=b"", repr=False)  # whole file, for string scans
 
     def ep_section(self) -> Section | None:
         for s in self.sections:
@@ -79,6 +85,9 @@ class Report:
     findings: list[Finding]
     sections: list[Section] = field(default_factory=list)
     error: str | None = None
+    imphash: str = ""
+    is_dotnet: bool = False
+    rich_valid: bool | None = None  # None = no Rich header
 
     def to_dict(self) -> dict:
         d = asdict(self)
