@@ -88,7 +88,7 @@ class Report:
     imphash: str = ""
     is_dotnet: bool = False
     rich_valid: bool | None = None  # None = no Rich header
-    format: str = "pe"  # "pe" | "elf"
+    format: str = "pe"  # "pe" | "elf" | "apk"
     details: dict = field(default_factory=dict)  # format-specific extras
 
     def to_dict(self) -> dict:
