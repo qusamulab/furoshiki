@@ -2,8 +2,10 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .model import PEInfo, Report
-from .pe import parse
+from . import elf, pe
+from .elf_rules import ELF_RULES
+from .errors import UnsupportedFormatError
+from .model import Finding, PEInfo, Report
 from .rules import RULES
 
 SUSPICIOUS = 30
@@ -19,11 +21,15 @@ def verdict_for(score: int) -> str:
     return "clean"
 
 
-def evaluate(info: PEInfo, path: str = "<memory>") -> Report:
-    findings = [f for rule in RULES for f in rule(info)]
-    findings.sort(key=lambda f: -f.score)
+def _score(findings: list[Finding]) -> tuple[list[Finding], int, list[str]]:
+    findings = sorted(findings, key=lambda f: -f.score)
     score = min(100, sum(f.score for f in findings))
     packers = sorted({f.packer for f in findings if f.packer})
+    return findings, score, packers
+
+
+def evaluate(info: PEInfo, path: str = "<memory>") -> Report:
+    findings, score, packers = _score([f for rule in RULES for f in rule(info)])
     return Report(path=path, sha256=info.sha256, score=score,
                   verdict=verdict_for(score), packers=packers,
                   findings=findings, sections=info.sections,
@@ -31,8 +37,22 @@ def evaluate(info: PEInfo, path: str = "<memory>") -> Report:
                   rich_valid=info.rich.valid if info.rich else None)
 
 
+def evaluate_elf(info: elf.ElfInfo, path: str = "<memory>") -> Report:
+    findings, score, packers = _score([f for rule in ELF_RULES for f in rule(info)])
+    return Report(path=path, sha256=info.sha256, score=score,
+                  verdict=verdict_for(score), packers=packers, findings=findings,
+                  sections=[s.to_section(i) for i, s in enumerate(info.loads)],
+                  format="elf",
+                  details={"machine": info.machine, "bits": 64 if info.is_64bit else 32,
+                           "interp": info.interp, "section_headers": info.shnum})
+
+
 def analyze_bytes(data: bytes, path: str = "<memory>") -> Report:
-    return evaluate(parse(data), path)
+    if data[:2] == b"MZ":
+        return evaluate(pe.parse(data), path)
+    if data[:4] == elf.ELF_MAGIC:
+        return evaluate_elf(elf.parse(data), path)
+    raise UnsupportedFormatError("unsupported file format")
 
 
 def analyze_file(path: str | Path) -> Report:

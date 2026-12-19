@@ -8,13 +8,14 @@ import pefile
 
 from .entropy import shannon
 from . import rich
+from .errors import UnsupportedFormatError
 from .model import PEInfo, Section
 
 EP_READ = 64
 HEADER_READ = 0x400
 
 
-class NotPEError(ValueError):
+class NotPEError(UnsupportedFormatError):
     pass
 
 

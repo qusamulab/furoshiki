@@ -10,6 +10,7 @@ from furoshiki.cli import main
 from furoshiki.entropy import shannon
 from furoshiki.model import PEInfo, Section
 from furoshiki.analyzer import evaluate
+from furoshiki.errors import UnsupportedFormatError
 from furoshiki.pe import NotPEError
 from furoshiki.signatures import match_ep
 
@@ -104,9 +105,11 @@ def test_ep_outside_sections():
     assert "FR020" in rule_ids(analyze_bytes(pe))
 
 
-def test_not_pe():
-    with pytest.raises(NotPEError):
-        analyze_bytes(b"\x7fELF" + b"\x00" * 100)
+def test_unsupported_input():
+    with pytest.raises(UnsupportedFormatError):
+        analyze_bytes(b"%PDF-1.7" + b"\x00" * 100)
+    with pytest.raises(UnsupportedFormatError):
+        analyze_bytes(b"\x7fELF" + b"\x00" * 100)  # broken ELF header
     with pytest.raises(NotPEError):
         analyze_bytes(b"MZ" + b"\x00" * 10)
 
