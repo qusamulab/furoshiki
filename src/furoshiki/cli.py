@@ -45,7 +45,8 @@ def render_text(r: Report, color: bool, verbose: bool) -> str:
                          f".NET={'yes' if r.is_dotnet else 'no'}")
         else:
             lines.append("    " + "  ".join(f"{k}={v}" for k, v in r.details.items()))
-        lines.append("    sections:" if r.format == "pe" else "    segments:")
+        if r.sections:
+            lines.append("    sections:" if r.format == "pe" else "    segments:")
         for s in r.sections:
             flags = ("R" if s.characteristics & 0x40000000 else "-") + \
                     ("W" if s.writable else "-") + ("X" if s.executable else "-")
@@ -57,7 +58,7 @@ def render_text(r: Report, color: bool, verbose: bool) -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="furoshiki",
-        description="Static packer/obfuscation detector for PE and ELF files. "
+        description="Static packer/obfuscation detector for PE, ELF and APK files. "
                     "Reads files only; never executes them.")
     ap.add_argument("paths", nargs="+", help="files or directories")
     ap.add_argument("-r", "--recursive", action="store_true", help="recurse into directories")
@@ -77,8 +78,8 @@ def main(argv: list[str] | None = None) -> int:
             report = analyze_file(path)
         except UnsupportedFormatError:
             if len(args.paths) == 1 and Path(args.paths[0]).is_file():
-                print(f"furoshiki: {path}: unsupported format (expected PE or ELF)", file=sys.stderr)
-            continue  # silently skip non-PE files when scanning directories
+                print(f"furoshiki: {path}: unsupported format (expected PE, ELF or APK)", file=sys.stderr)
+            continue  # silently skip unsupported files when scanning directories
         except (OSError, ValueError) as e:
             report = Report(str(path), "", 0, "error", [], [], error=str(e))
 

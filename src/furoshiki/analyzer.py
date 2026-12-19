@@ -2,7 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from . import elf, pe
+from . import apk, elf, pe
+from .apk_rules import APK_RULES
 from .elf_rules import ELF_RULES
 from .errors import UnsupportedFormatError
 from .model import Finding, PEInfo, Report
@@ -47,11 +48,24 @@ def evaluate_elf(info: elf.ElfInfo, path: str = "<memory>") -> Report:
                            "interp": info.interp, "section_headers": info.shnum})
 
 
+def evaluate_apk(info: apk.ApkInfo, path: str = "<memory>") -> Report:
+    findings, score, packers = _score([f for rule in APK_RULES for f in rule(info)])
+    dex_files = {n: d.class_defs if d.valid else "invalid" for n, d in sorted(info.dex.items())}
+    return Report(path=path, sha256=info.sha256, score=score,
+                  verdict=verdict_for(score), packers=packers, findings=findings,
+                  format="apk",
+                  details={"entries": len(info.entries), "dex_classes": dex_files,
+                           "native_libs": len(info.native_libs),
+                           "assets": len(info.assets)})
+
+
 def analyze_bytes(data: bytes, path: str = "<memory>") -> Report:
     if data[:2] == b"MZ":
         return evaluate(pe.parse(data), path)
     if data[:4] == elf.ELF_MAGIC:
         return evaluate_elf(elf.parse(data), path)
+    if data[:4] == apk.ZIP_MAGIC and apk.is_apk(data):
+        return evaluate_apk(apk.parse(data), path)
     raise UnsupportedFormatError("unsupported file format")
 
 
