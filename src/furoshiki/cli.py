@@ -9,7 +9,7 @@ from pathlib import Path
 from . import __version__
 from .analyzer import analyze_file
 from .model import Report
-from .pe import NotPEError
+from .errors import UnsupportedFormatError
 
 COLORS = {"packed": "\033[31m", "suspicious": "\033[33m", "clean": "\033[32m"}
 RESET = "\033[0m"
@@ -38,7 +38,14 @@ def render_text(r: Report, color: bool, verbose: bool) -> str:
     for f in r.findings:
         lines.append(f"    +{f.score:<3} {f.rule_id} {f.title}: {f.detail}")
     if verbose:
-        lines.append("    sections:")
+        lines.append(f"    format={r.format}  sha256={r.sha256}")
+        if r.format == "pe":
+            rich = {None: "absent", True: "valid", False: "MISMATCH"}[r.rich_valid]
+            lines.append(f"    imphash={r.imphash or '-'}  rich={rich}  "
+                         f".NET={'yes' if r.is_dotnet else 'no'}")
+        else:
+            lines.append("    " + "  ".join(f"{k}={v}" for k, v in r.details.items()))
+        lines.append("    sections:" if r.format == "pe" else "    segments:")
         for s in r.sections:
             flags = ("R" if s.characteristics & 0x40000000 else "-") + \
                     ("W" if s.writable else "-") + ("X" if s.executable else "-")
@@ -50,7 +57,7 @@ def render_text(r: Report, color: bool, verbose: bool) -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
         prog="furoshiki",
-        description="Static packer/obfuscation detector for PE files. "
+        description="Static packer/obfuscation detector for PE and ELF files. "
                     "Reads files only; never executes them.")
     ap.add_argument("paths", nargs="+", help="files or directories")
     ap.add_argument("-r", "--recursive", action="store_true", help="recurse into directories")
@@ -68,9 +75,9 @@ def main(argv: list[str] | None = None) -> int:
     for path in iter_files(args.paths, args.recursive):
         try:
             report = analyze_file(path)
-        except NotPEError:
+        except UnsupportedFormatError:
             if len(args.paths) == 1 and Path(args.paths[0]).is_file():
-                print(f"furoshiki: {path}: not a PE file", file=sys.stderr)
+                print(f"furoshiki: {path}: unsupported format (expected PE or ELF)", file=sys.stderr)
             continue  # silently skip non-PE files when scanning directories
         except (OSError, ValueError) as e:
             report = Report(str(path), "", 0, "error", [], [], error=str(e))

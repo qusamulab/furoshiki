@@ -43,6 +43,37 @@ SECTION_NAMES: dict[str, str] = {
     ".yP": "Y0da Protector",
     ".perplex": "Perplex",
     "ExeS": "EXE Stealth",
+    "Themida": "Themida",
+    ".Upack": "Upack",
+    ".ByDwing": "Upack",
+    ".RLPack": "RLPack",
+    ".spack": "Simple Pack",
+    ".neolit": "NeoLite",
+    ".svkp": "SVKP",
+    "PELOCKnt": "PELock",
+    "PEPACK!!": "PEPack",
+    ".WWPACK": "WWPack32",
+    ".WWP32": "WWPack32",
+    ".MaskPE": "MaskPE",
+    "ProCrypt": "ProCrypt",
+    ".sforce3": "StarForce",
+    ".ccg": "CCG",
+    "BitArts": "Crunch",
+    ".boom": "The Boomerang",
+}
+
+# .NET obfuscators leave attribute / runtime type names in the metadata
+# string heap. Only scanned when the file is a .NET assembly.
+DOTNET_MARKERS: dict[bytes, str] = {
+    b"ConfusedByAttribute": "ConfuserEx",
+    b"DotfuscatorAttribute": "Dotfuscator",
+    b"SmartAssembly.Attributes": "SmartAssembly",
+    b"BabelObfuscatorAttribute": "Babel",
+    b"BabelAttribute": "Babel",
+    b"AgileDotNetRT": "Agile.NET",
+    b"CryptoObfuscator": "Crypto Obfuscator",
+    b"ObfuscatedByGoliath": "Goliath.NET",
+    b"DeepSeaObfuscator": "DeepSea",
 }
 
 # Sections normally emitted by MSVC / MinGW / Go / Delphi / etc.
