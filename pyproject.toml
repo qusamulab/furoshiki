@@ -8,6 +8,13 @@ dependencies = ["pefile>=2023.2.7"]
 
 [project.scripts]
 furoshiki = "furoshiki.cli:main"
+furoshiki-mcp = "furoshiki.mcp_server:main"
+
+[project.optional-dependencies]
+mcp = [
+    # MCP SDK 2.x needs Python 3.11+; the scanner itself still supports 3.10
+    "mcp>=2.4,<3; python_version >= '3.11'",
+]
 
 [dependency-groups]
 dev = [

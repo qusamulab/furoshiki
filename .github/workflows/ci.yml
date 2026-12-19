@@ -19,7 +19,7 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - run: uv sync --locked
+      - run: uv sync --locked --all-extras
       - run: uv run ruff check src tests
       - run: uv run pytest -q
       - name: CLI smoke test
