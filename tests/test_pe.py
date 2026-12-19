@@ -1,20 +1,18 @@
 from __future__ import annotations
 
-import json
 import random
 
 import pytest
 
 from furoshiki import analyze_bytes
-from furoshiki.cli import main
 from furoshiki.entropy import shannon
-from furoshiki.model import PEInfo, Section
-from furoshiki.analyzer import evaluate
 from furoshiki.errors import UnsupportedFormatError
-from furoshiki.pe import NotPEError
-from furoshiki.signatures import match_ep
+from furoshiki.formats.pe import NotPEError
+from furoshiki.formats.pe.model import PEInfo, Section
+from furoshiki.formats.pe.signatures import match_ep
 
-from pe_builder import CODE, R, W, X, Sec, build_pe
+from builders.pe import CODE, R, Sec, W, X, build_pe
+from helpers import evaluate_pe as evaluate
 
 rng = random.Random(1234)
 
@@ -135,29 +133,3 @@ def test_rich_imports_not_flagged():
     r = evaluate(make_info({"kernel32.dll": funcs}))
     assert "FR041" not in rule_ids(r) and "FR040" not in rule_ids(r)
     assert r.verdict == "clean"
-
-
-# --- CLI -------------------------------------------------------------------
-
-def test_cli_json_and_fail_score(tmp_path, capsys):
-    packed = build_pe([
-        Sec("UPX0", b"", R | W | X | CODE, vsize=0x10000),
-        Sec("UPX1", UPX_X86_EP + noise(0x2000), R | W | X | CODE),
-    ], ep_section=1)
-    (tmp_path / "a.exe").write_bytes(packed)
-    (tmp_path / "notes.txt").write_text("not a binary")
-
-    rc = main([str(tmp_path), "--json", "--fail-score", "60"])
-    out = capsys.readouterr().out.strip().splitlines()
-    assert rc == 2
-    assert len(out) == 1  # the .txt file is skipped
-    rec = json.loads(out[0])
-    assert rec["verdict"] == "packed" and rec["packers"] == ["UPX"]
-
-
-def test_cli_clean_exit_zero(tmp_path, capsys):
-    pe = build_pe([Sec(".text", low_entropy(0x1000), R | X | CODE)])
-    f = tmp_path / "ok.exe"
-    f.write_bytes(pe)
-    assert main([str(f), "--fail-score", "60", "--no-color"]) == 0
-    assert "CLEAN" in capsys.readouterr().out

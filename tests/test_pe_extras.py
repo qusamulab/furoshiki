@@ -3,16 +3,14 @@
 from __future__ import annotations
 
 import struct
-from pathlib import Path
 
 from furoshiki import analyze_bytes
-from furoshiki import rich
-from furoshiki.analyzer import evaluate
-from furoshiki.model import PEInfo, Section
+from furoshiki.formats.pe import rich
+from furoshiki.formats.pe.model import PEInfo, Section
 
-from pe_builder import CODE, R, X, Sec, build_pe
-
-FIXTURES = Path(__file__).parent / "fixtures"
+from builders.pe import CODE, R, Sec, X, build_pe
+from helpers import PE_FIXTURES as FIXTURES
+from helpers import evaluate_pe as evaluate
 
 
 def ids(report) -> set[str]:
@@ -41,13 +39,13 @@ def test_rich_header_tamper_detected():
 
     report = analyze_bytes(bytes(data))
     assert "FR080" in ids(report)
-    assert report.rich_valid is False
+    assert report.details["rich_valid"] is False
 
 
 def test_no_rich_header():
     pe = build_pe([Sec(".text", b"\x90" * 0x400, R | X | CODE)])
     assert rich.parse(pe) is None
-    assert analyze_bytes(pe).rich_valid is None
+    assert analyze_bytes(pe).details["rich_valid"] is None
 
 
 # --- imphash ---------------------------------------------------------------
@@ -55,8 +53,8 @@ def test_no_rich_header():
 def test_imphash_reported_and_changes_when_packed():
     plain = analyze_bytes((FIXTURES / "cli-64.exe").read_bytes())
     packed = analyze_bytes((FIXTURES / "cli-64.upx.exe").read_bytes())
-    assert len(plain.imphash) == 32 and len(packed.imphash) == 32
-    assert plain.imphash != packed.imphash
+    assert len(plain.details["imphash"]) == 32 and len(packed.details["imphash"]) == 32
+    assert plain.details["imphash"] != packed.details["imphash"]
 
 
 # --- .NET obfuscators ------------------------------------------------------
@@ -109,5 +107,5 @@ def test_dotnet_flag_from_com_descriptor():
     off = 0x80 + 4 + 20 + 96 + 14 * 8
     struct.pack_into("<II", pe, off, 0x1000, 0x48)
     r = analyze_bytes(bytes(pe))
-    assert r.is_dotnet
+    assert r.details["dotnet"]
     assert r.packers == ["ConfuserEx"]

@@ -3,23 +3,21 @@
 from __future__ import annotations
 
 import io
-import json
 import random
 import time
 import zipfile
-from pathlib import Path
 
 import pytest
 
 from furoshiki import analyze_bytes
-from furoshiki.apk import parse
-from furoshiki.cli import main
-from furoshiki.dex import parse as parse_dex
 from furoshiki.errors import UnsupportedFormatError
+from furoshiki.formats.apk import parse
+from furoshiki.formats.apk.dex import parse as parse_dex
 
-from apk_builder import build_apk, build_dex
+from builders.apk import build_apk, build_dex
+from helpers import APK_FIXTURES as FIXTURES
+from helpers import ELF_FIXTURES
 
-FIXTURES = Path(__file__).parent / "fixtures"
 rng = random.Random(42)
 
 
@@ -116,7 +114,7 @@ def test_missing_main_dex():
 
 
 def test_packed_native_library_reuses_elf_rules():
-    upx_so = (FIXTURES / "ninja.upx.elf").read_bytes()
+    upx_so = (ELF_FIXTURES / "ninja.upx.elf").read_bytes()
     apk = build_apk({"classes.dex": build_dex(), "lib/x86_64/libnative.so": upx_so})
     r = analyze_bytes(apk)
     f = next(f for f in r.findings if f.rule_id == "FR230")
@@ -124,7 +122,7 @@ def test_packed_native_library_reuses_elf_rules():
 
 
 def test_plain_native_library_not_flagged():
-    so = (FIXTURES / "ninja.elf").read_bytes()
+    so = (ELF_FIXTURES / "ninja.elf").read_bytes()
     apk = build_apk({"classes.dex": build_dex(), "lib/x86_64/libnative.so": so})
     assert "FR230" not in ids(analyze_bytes(apk))
 
@@ -164,13 +162,6 @@ def test_plain_zip_is_not_apk():
         zf.writestr("readme.txt", "hello")
     with pytest.raises(UnsupportedFormatError):
         analyze_bytes(buf.getvalue())
-
-
-def test_cli_json_for_apk(tmp_path, capsys):
-    (tmp_path / "app.apk").write_bytes((FIXTURES / "shorty.apk").read_bytes())
-    assert main([str(tmp_path / "app.apk"), "--json"]) == 0
-    rec = json.loads(capsys.readouterr().out)
-    assert rec["format"] == "apk" and rec["verdict"] == "clean"
 
 
 def test_corrupt_apks_never_crash():

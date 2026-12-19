@@ -5,13 +5,12 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import PurePosixPath
 
-from . import apk_signatures as sig
-from . import elf
-from .apk import ApkInfo
+from ...errors import UnsupportedFormatError
+from ...report import Finding
+from ..elf import ELF
+from . import signatures as sig
 from .dex import DEX_MAGIC
-from .elf_rules import ELF_RULES
-from .errors import UnsupportedFormatError
-from .model import Finding
+from .parser import ApkInfo
 
 ApkRule = Callable[[ApkInfo], list[Finding]]
 
@@ -108,13 +107,15 @@ def hidden_code(info: ApkInfo) -> list[Finding]:
 
 
 def packed_native_libs(info: ApkInfo) -> list[Finding]:
+    """Run the ELF rules on every bundled lib/**/*.so."""
     out = []
     for name, data in sorted(info.native_libs.items()):
+        if not ELF.matches(data):
+            continue
         try:
-            einfo = elf.parse(data)
+            findings = ELF.analyze(data).findings
         except UnsupportedFormatError:
             continue
-        findings = [f for rule in ELF_RULES for f in rule(einfo)]
         score = sum(f.score for f in findings)
         if score >= PACKED_LIB_SCORE:
             packers = sorted({f.packer for f in findings if f.packer})

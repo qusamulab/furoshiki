@@ -58,23 +58,48 @@ Rules that identify a specific packer or obfuscator also add its name to
 ## Design
 
 ```
-file ─┬─ MZ   ─► pe.parse()  ─► PEInfo  ─► rules.py     (FR0xx) ─┐
-      ├─ ELF  ─► elf.parse() ─► ElfInfo ─► elf_rules.py (FR1xx) ─┼─► Finding[] ─► score / verdict
-      └─ APK  ─► apk.parse() ─► ApkInfo ─► apk_rules.py (FR2xx) ─┘
-                                              └─ lib/*.so are checked with elf_rules
+file ─► formats.detect() ─┬─ PE  ─► parser ─► PEInfo  ─► rules (FR0xx) ─┐
+       (magic bytes)      ├─ ELF ─► parser ─► ElfInfo ─► rules (FR1xx) ─┼─► FormatResult ─► Report
+                          └─ APK ─► parser ─► ApkInfo ─► rules (FR2xx) ─┘    (score, verdict)
+                                                  └─ lib/*.so go through the ELF format
 ```
 
-| module | role |
-|--------|------|
-| `pe.py` | Extracts PE data with pefile into `PEInfo`. The only module that depends on pefile |
-| `elf.py` | Dependency-free ELF parser (32/64-bit, little/big endian) |
-| `apk.py`, `dex.py` | APK (ZIP) parser with size-capped reads, and DEX header / checksum parser |
-| `apk_signatures.py` | Android protector file names and stub Application classes |
-| `rules.py`, `elf_rules.py`, `apk_rules.py` | Pure functions `Info -> list[Finding]`, easy to unit test |
-| `signatures.py` | Packer section names, entry-point byte patterns (`??` = wildcard), header markers, .NET obfuscator markers |
-| `rich.py` | Decodes the Rich header and recomputes its checksum |
-| `analyzer.py` | Picks the format from the magic bytes, runs the rules and scores the results |
-| `cli.py` | File and directory scanning, text and JSON output, exit code for CI |
+```
+src/furoshiki/
+├── cli.py            # file / directory scanning, text and JSON output, CI exit code
+├── analyzer.py       # detect format, run it, score findings into a Report
+├── report.py         # Finding, Region, Report, verdict thresholds
+├── entropy.py        # Shannon entropy
+├── errors.py         # UnsupportedFormatError
+└── formats/
+    ├── base.py       # Format protocol, FormatResult, shared thresholds
+    ├── pe/           # parser (pefile), model, rules, signatures, rich (Rich header)
+    ├── elf/          # dependency-free parser (32/64-bit, LE/BE), rules
+    └── apk/          # ZIP parser (size-capped), dex (header + checksum), rules, signatures
+```
+
+Each format package exposes one object with `matches(data)` and
+`analyze(data)`. Rules are pure functions `Info -> list[Finding]`, so every
+heuristic can be unit-tested on a hand-built model without real binaries.
+
+### Adding a format
+
+1. Create `formats/<name>/` with a parser, rules and an object that has
+   `name`, `matches()` and `analyze()` (see `formats/elf/__init__.py`).
+2. Add it to `FORMATS` in `formats/__init__.py`.
+3. Add fixtures under `tests/fixtures/<name>/` and a builder under `tests/builders/`.
+
+### JSON output
+
+Each line is one `Report`:
+
+```json
+{"path": "...", "format": "pe", "sha256": "...", "score": 100, "verdict": "packed",
+ "packers": ["UPX"], "findings": [{"rule_id": "FR002", "title": "...", "score": 45,
+ "detail": "...", "packer": "UPX"}], "regions": [{"name": "UPX1", "perms": "RWX", ...}],
+ "details": {"bits": 64, "imphash": "...", "rich_valid": true, "dotnet": false},
+ "error": null}
+```
 
 ## Rules
 
@@ -158,7 +183,11 @@ The test suite only uses harmless files. See `tests/fixtures/README.md`.
 
 ```sh
 uv sync
+uv run ruff check src tests
 uv run pytest
+uv run python -m furoshiki --help
 ```
 
-CI runs the tests on Python 3.10, 3.12 and 3.13.
+Tests live in `tests/`: `builders/` generates inert synthetic PE / ELF / APK
+files, `fixtures/<format>/` holds real benign samples, and `helpers.py` has
+shared paths and helpers. CI runs ruff and the tests on Python 3.10, 3.12 and 3.13.

@@ -2,13 +2,12 @@
 
 from __future__ import annotations
 
-from pathlib import Path
-
 import pytest
 
 from furoshiki import analyze_bytes
 
-FIXTURES = Path(__file__).parent / "fixtures"
+from helpers import PE_FIXTURES as FIXTURES
+
 PLAIN = ["cli-32.exe", "cli-64.exe"]
 PACKED = ["cli-32.upx.exe", "cli-64.upx.exe"]
 

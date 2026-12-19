@@ -17,9 +17,9 @@ import zlib
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
+from ...entropy import shannon
+from ...errors import UnsupportedFormatError
 from . import dex
-from .entropy import shannon
-from .errors import UnsupportedFormatError
 
 ZIP_MAGIC = b"PK\x03\x04"
 MAX_ENTRIES = 20000

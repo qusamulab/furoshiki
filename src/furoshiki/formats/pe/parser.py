@@ -6,9 +6,9 @@ import hashlib
 
 import pefile
 
-from .entropy import shannon
+from ...entropy import shannon
+from ...errors import UnsupportedFormatError
 from . import rich
-from .errors import UnsupportedFormatError
 from .model import PEInfo, Section
 
 EP_READ = 64

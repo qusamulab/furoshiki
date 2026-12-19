@@ -1,9 +1,9 @@
-"""Plain data model. Rules operate on these objects, never on pefile directly,
+"""PE data model. Rules operate on these objects, never on pefile directly,
 so every heuristic can be unit-tested without real binaries."""
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 
 from .rich import RichHeader
 
@@ -30,6 +30,10 @@ class Section:
     @property
     def writable(self) -> bool:
         return bool(self.characteristics & SCN_MEM_WRITE)
+
+    @property
+    def readable(self) -> bool:
+        return bool(self.characteristics & SCN_MEM_READ)
 
     def contains_rva(self, rva: int) -> bool:
         size = max(self.virtual_size, self.raw_size)
@@ -64,35 +68,3 @@ class PEInfo:
     @property
     def import_count(self) -> int:
         return sum(len(v) for v in self.imports.values())
-
-
-@dataclass
-class Finding:
-    rule_id: str
-    title: str
-    score: int
-    detail: str
-    packer: str | None = None  # set when the rule identifies a specific packer
-
-
-@dataclass
-class Report:
-    path: str
-    sha256: str
-    score: int
-    verdict: str
-    packers: list[str]
-    findings: list[Finding]
-    sections: list[Section] = field(default_factory=list)
-    error: str | None = None
-    imphash: str = ""
-    is_dotnet: bool = False
-    rich_valid: bool | None = None  # None = no Rich header
-    format: str = "pe"  # "pe" | "elf" | "apk"
-    details: dict = field(default_factory=dict)  # format-specific extras
-
-    def to_dict(self) -> dict:
-        d = asdict(self)
-        for s in d["sections"]:
-            s["entropy"] = round(s["entropy"], 3)
-        return d

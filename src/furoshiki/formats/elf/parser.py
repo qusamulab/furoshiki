@@ -11,9 +11,9 @@ import hashlib
 import struct
 from dataclasses import dataclass, field
 
-from .entropy import shannon
-from .errors import UnsupportedFormatError
-from .model import SCN_MEM_EXECUTE, SCN_MEM_READ, SCN_MEM_WRITE, Section
+from ...entropy import shannon
+from ...errors import UnsupportedFormatError
+from ...report import Region, perms
 
 ELF_MAGIC = b"\x7fELF"
 HEADER_READ = 0x400
@@ -50,12 +50,10 @@ class Segment:
     def contains(self, addr: int) -> bool:
         return self.vaddr <= addr < self.vaddr + max(self.memsz, self.filesz)
 
-    def to_section(self, index: int) -> Section:
-        """Normalize to the shared Section type for reporting."""
-        chars = ((SCN_MEM_READ if self.flags & PF_R else 0)
-                 | (SCN_MEM_WRITE if self.flags & PF_W else 0)
-                 | (SCN_MEM_EXECUTE if self.flags & PF_X else 0))
-        return Section(f"LOAD{index}", self.vaddr, self.memsz, self.filesz, chars, self.entropy)
+    def to_region(self, index: int) -> Region:
+        return Region(f"LOAD{index}", self.vaddr, self.memsz, self.filesz,
+                      perms(bool(self.flags & PF_R), self.writable, self.executable),
+                      self.entropy)
 
 
 @dataclass
