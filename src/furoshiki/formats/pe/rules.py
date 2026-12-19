@@ -8,11 +8,11 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from ...report import Finding
+from ..base import HIGH_ENTROPY, MIN_REGION_SIZE
 from . import signatures as sig
-from .model import Finding, PEInfo
+from .model import PEInfo
 
-HIGH_ENTROPY = 7.2
-MIN_SECTION_SIZE = 512
 LOADER_APIS = {"loadlibrarya", "loadlibraryw", "loadlibraryexa", "loadlibraryexw",
                "getprocaddress", "ldrloaddll", "ldrgetprocedureaddress"}
 ALLOC_APIS = {"virtualalloc", "virtualprotect", "virtualallocex", "ntallocatevirtualmemory"}
@@ -57,7 +57,7 @@ def header_markers(info: PEInfo) -> list[Finding]:
 
 def high_entropy_sections(info: PEInfo) -> list[Finding]:
     hot = [s for s in info.sections
-           if s.raw_size >= MIN_SECTION_SIZE and s.entropy >= HIGH_ENTROPY]
+           if s.raw_size >= MIN_REGION_SIZE and s.entropy >= HIGH_ENTROPY]
     if not hot:
         return []
     # .rsrc often holds compressed images; weight it lower

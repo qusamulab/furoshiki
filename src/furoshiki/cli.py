@@ -8,8 +8,8 @@ from pathlib import Path
 
 from . import __version__
 from .analyzer import analyze_file
-from .model import Report
 from .errors import UnsupportedFormatError
+from .report import Report
 
 COLORS = {"packed": "\033[31m", "suspicious": "\033[33m", "clean": "\033[32m"}
 RESET = "\033[0m"
@@ -27,6 +27,16 @@ def iter_files(paths: list[str], recursive: bool) -> Iterator[Path]:
             print(f"furoshiki: {raw}: not found", file=sys.stderr)
 
 
+def _fmt(v: object) -> str:
+    if v is None:
+        return "-"
+    if isinstance(v, bool):
+        return "yes" if v else "no"
+    if isinstance(v, dict):
+        return ",".join(f"{k}:{x}" for k, x in v.items()) or "-"
+    return str(v)
+
+
 def render_text(r: Report, color: bool, verbose: bool) -> str:
     if r.error:
         return f"[error] {r.path}: {r.error}"
@@ -39,19 +49,13 @@ def render_text(r: Report, color: bool, verbose: bool) -> str:
         lines.append(f"    +{f.score:<3} {f.rule_id} {f.title}: {f.detail}")
     if verbose:
         lines.append(f"    format={r.format}  sha256={r.sha256}")
-        if r.format == "pe":
-            rich = {None: "absent", True: "valid", False: "MISMATCH"}[r.rich_valid]
-            lines.append(f"    imphash={r.imphash or '-'}  rich={rich}  "
-                         f".NET={'yes' if r.is_dotnet else 'no'}")
-        else:
-            lines.append("    " + "  ".join(f"{k}={v}" for k, v in r.details.items()))
-        if r.sections:
+        if r.details:
+            lines.append("    " + "  ".join(f"{k}={_fmt(v)}" for k, v in r.details.items()))
+        if r.regions:
             lines.append("    sections:" if r.format == "pe" else "    segments:")
-        for s in r.sections:
-            flags = ("R" if s.characteristics & 0x40000000 else "-") + \
-                    ("W" if s.writable else "-") + ("X" if s.executable else "-")
-            lines.append(f"      {s.name or '<noname>':<10} {flags} raw=0x{s.raw_size:<8x} "
-                         f"virt=0x{s.virtual_size:<8x} H={s.entropy:.2f}")
+        for g in r.regions:
+            lines.append(f"      {g.name or '<noname>':<10} {g.perms} raw=0x{g.raw_size:<8x} "
+                         f"virt=0x{g.virtual_size:<8x} H={g.entropy:.2f}")
     return "\n".join(lines)
 
 
@@ -63,7 +67,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("paths", nargs="+", help="files or directories")
     ap.add_argument("-r", "--recursive", action="store_true", help="recurse into directories")
     ap.add_argument("--json", action="store_true", help="JSON Lines output")
-    ap.add_argument("-v", "--verbose", action="store_true", help="show section table")
+    ap.add_argument("-v", "--verbose", action="store_true",
+                    help="show details and section / segment table")
     ap.add_argument("--only-flagged", action="store_true", help="hide clean files")
     ap.add_argument("--fail-score", type=int, metavar="N",
                     help="exit 2 if any file scores >= N (for CI / pipelines)")
@@ -78,10 +83,11 @@ def main(argv: list[str] | None = None) -> int:
             report = analyze_file(path)
         except UnsupportedFormatError:
             if len(args.paths) == 1 and Path(args.paths[0]).is_file():
-                print(f"furoshiki: {path}: unsupported format (expected PE, ELF or APK)", file=sys.stderr)
+                print(f"furoshiki: {path}: unsupported format (expected PE, ELF or APK)",
+                      file=sys.stderr)
             continue  # silently skip unsupported files when scanning directories
         except (OSError, ValueError) as e:
-            report = Report(str(path), "", 0, "error", [], [], error=str(e))
+            report = Report(str(path), "unknown", "", 0, "error", [], [], error=str(e))
 
         worst = max(worst, report.score)
         if args.only_flagged and report.verdict == "clean":

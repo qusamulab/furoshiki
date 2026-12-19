@@ -20,6 +20,7 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
       - run: uv sync --locked
+      - run: uv run ruff check src tests
       - run: uv run pytest -q
       - name: CLI smoke test
         run: uv run furoshiki --version

@@ -2,19 +2,16 @@
 
 from __future__ import annotations
 
-import json
 import random
-from pathlib import Path
 
 import pytest
 
 from furoshiki import analyze_bytes
-from furoshiki.cli import main
-from furoshiki.elf import parse
+from furoshiki.formats.elf import parse
 
-from elf_builder import PF_R, PF_W, PF_X, PT_DYNAMIC, PT_INTERP, Seg, build_elf
+from builders.elf import PF_R, PF_W, PF_X, PT_DYNAMIC, PT_INTERP, Seg, build_elf
+from helpers import ELF_FIXTURES as FIXTURES
 
-FIXTURES = Path(__file__).parent / "fixtures"
 rng = random.Random(7)
 
 
@@ -57,7 +54,8 @@ def test_real_ninja_upx_without_markers_still_packed():
 
 # --- parser ----------------------------------------------------------------
 
-@pytest.mark.parametrize("is64,little", [(True, True), (False, True), (True, False), (False, False)])
+@pytest.mark.parametrize("is64,little",
+                         [(True, True), (False, True), (True, False), (False, False)])
 def test_parser_handles_class_and_endianness(is64, little):
     elf = build_elf([Seg(code(0x400), PF_R | PF_X)], is64=is64, little=little, entry_offset=4)
     info = parse(elf)
@@ -75,7 +73,8 @@ def test_interp_is_read():
 # --- rules -----------------------------------------------------------------
 
 def test_normal_static_exec_is_clean():
-    elf = build_elf([Seg(code(0x2000), PF_R | PF_X), Seg(b"\x00" * 0x200, PF_R | PF_W, memsz=0x400)])
+    elf = build_elf([Seg(code(0x2000), PF_R | PF_X),
+                     Seg(b"\x00" * 0x200, PF_R | PF_W, memsz=0x400)])
     assert analyze_bytes(elf).verdict == "clean"
 
 
@@ -114,13 +113,3 @@ def test_truncated_program_headers_do_not_crash():
     elf = build_elf([Seg(code(0x400), PF_R | PF_X)])
     r = analyze_bytes(elf[:70])
     assert r.format == "elf"
-
-
-# --- CLI -------------------------------------------------------------------
-
-def test_cli_scans_mixed_directory(tmp_path, capsys):
-    (tmp_path / "a.elf").write_bytes((FIXTURES / "ninja.upx.elf").read_bytes())
-    (tmp_path / "b.exe").write_bytes((FIXTURES / "cli-64.exe").read_bytes())
-    assert main([str(tmp_path), "--json"]) == 0
-    recs = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert {(r["format"], r["verdict"]) for r in recs} == {("elf", "packed"), ("pe", "clean")}

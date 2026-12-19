@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from .elf import ET_DYN, ET_EXEC, PT_DYNAMIC, PT_INTERP, ElfInfo
-from .model import Finding
-from .rules import HIGH_ENTROPY, MIN_SECTION_SIZE
+from ...report import Finding
+from ..base import HIGH_ENTROPY, MIN_REGION_SIZE
+from .parser import ET_DYN, ET_EXEC, PT_DYNAMIC, PT_INTERP, ElfInfo
 
 ElfRule = Callable[[ElfInfo], list[Finding]]
 
@@ -40,7 +40,7 @@ def no_section_headers(info: ElfInfo) -> list[Finding]:
 
 def high_entropy_segments(info: ElfInfo) -> list[Finding]:
     hot = [(i, s) for i, s in enumerate(info.loads)
-           if s.filesz >= MIN_SECTION_SIZE and s.entropy >= HIGH_ENTROPY]
+           if s.filesz >= MIN_REGION_SIZE and s.entropy >= HIGH_ENTROPY]
     if not hot:
         return []
     detail = ", ".join(f"LOAD{i}={s.entropy:.2f}" for i, s in hot)

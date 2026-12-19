@@ -1,0 +1,61 @@
+"""Format-independent result types shared by every analyzer."""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+
+SUSPICIOUS = 30
+PACKED = 60
+
+
+@dataclass
+class Finding:
+    rule_id: str
+    title: str
+    score: int
+    detail: str
+    packer: str | None = None  # set when the rule identifies a specific packer
+
+
+@dataclass
+class Region:
+    """A PE section or ELF LOAD segment, normalized for reporting."""
+
+    name: str
+    address: int
+    virtual_size: int
+    raw_size: int
+    perms: str  # e.g. "R-X"
+    entropy: float
+
+
+@dataclass
+class Report:
+    path: str
+    format: str  # "pe" | "elf" | "apk"
+    sha256: str
+    score: int
+    verdict: str
+    packers: list[str]
+    findings: list[Finding]
+    regions: list[Region] = field(default_factory=list)
+    details: dict = field(default_factory=dict)  # format-specific extras
+    error: str | None = None
+
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        for r in d["regions"]:
+            r["entropy"] = round(r["entropy"], 3)
+        return d
+
+
+def verdict_for(score: int) -> str:
+    if score >= PACKED:
+        return "packed"
+    if score >= SUSPICIOUS:
+        return "suspicious"
+    return "clean"
+
+
+def perms(readable: bool, writable: bool, executable: bool) -> str:
+    return ("R" if readable else "-") + ("W" if writable else "-") + ("X" if executable else "-")
