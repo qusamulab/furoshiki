@@ -13,9 +13,10 @@ from datetime import datetime, timezone
 from html import escape
 
 from .. import __version__
-from ..catalog import RULES
+from ..config import DEFAULT_POLICY, Policy
 from ..formats.base import HIGH_ENTROPY
-from ..report import PACKED, SUSPICIOUS, Report
+from ..report import Report
+from .labels import change_text, label
 from .text import fmt_value, kind
 
 VERDICTS = ("packed", "suspicious", "clean", "error")
@@ -27,7 +28,7 @@ LABELS = {
     "entries": "ZIP entries", "dex_classes": "Classes per DEX", "native_libs": "Native libraries",
     "assets": "Assets",
 }
-HIDDEN = {"bits", "machine"}  # already shown in "Type"
+HIDDEN = {"bits", "machine", "entropy_map"}  # already shown in "Type"
 
 CSS = """
 :root {
@@ -185,17 +186,32 @@ def _entropy_bar(value: float) -> str:
             f"</span></div>")
 
 
-def _overview(rows: list[tuple[int, Report]]) -> str:
-    out = ['<div class="panel"><table class="overview"><caption class="sr-only">All files'
-           '</caption><thead><tr><th scope="col">Verdict</th><th scope="col">Score</th>'
-           '<th scope="col">File</th><th scope="col" class="hide-sm">Type</th>'
-           '<th scope="col">Packers</th><th scope="col" class="num hide-sm">Findings</th>'
+def _profile(values: list[float], lang: str) -> str:
+    bars = "".join(
+        f'<span title="{i / len(values):.1%} · {v:.3f}" style="flex:1;height:{v/8:.3%};'
+        f'background:var({"--packed" if v >= HIGH_ENTROPY else "--accent"})"></span>'
+        for i, v in enumerate(values)
+    )
+    return (f'<h3>{label("Entropy map", lang)} · 0–8 bits</h3>'
+            '<div style="position:relative;display:flex;align-items:end;gap:1px;'
+            'height:100px;background:var(--track)">'
+            f'{bars}<div style="position:absolute;bottom:{HIGH_ENTROPY/8:.1%};'
+            'width:100%;border-top:1px dashed var(--muted)"></div></div>'
+            '<div style="display:flex;justify-content:space-between"><span>0%</span>'
+            '<span>50%</span><span>100%</span></div>')
+
+
+def _overview(rows: list[tuple[int, Report]], lang: str) -> str:
+    out = [f'<div class="panel"><table class="overview"><caption class="sr-only">{label("all files", lang)}'
+           f'</caption><thead><tr><th scope="col">{label("Verdict", lang)}</th><th scope="col">{label("Score", lang)}</th>'
+           f'<th scope="col">{label("File", lang)}</th><th scope="col" class="hide-sm">{label("Type", lang)}</th>'
+           f'<th scope="col">{label("Packers", lang)}</th><th scope="col" class="num hide-sm">{label("Findings", lang)}</th>'
            "</tr></thead><tbody>"]
     for i, r in rows:
         v = _verdict(r)
         packers = "".join(f'<span class="chip packer">{_e(p)}</span>' for p in r.packers)
         out.append(
-            f'<tr class="v v-{v}"><td><span class="badge b-{v}">{v}</span></td>'
+            f'<tr class="v v-{v}"><td><span class="badge b-{v}">{label(v, lang)}</span></td>'
             f"<td>{_meter(r.score, v)}</td>"
             f'<td class="path mono"><a href="#file-{i}">{_e(r.path)}</a></td>'
             f'<td class="hide-sm">{"" if r.error else _e(kind(r))}</td>'
@@ -205,51 +221,55 @@ def _overview(rows: list[tuple[int, Report]]) -> str:
     return "".join(out)
 
 
-def _card(i: int, r: Report) -> str:
+def _card(i: int, r: Report, lang: str, catalog: dict) -> str:
     v = _verdict(r)
-    opened = " open" if v in ("packed", "suspicious") else ""
+    opened = " open" if v in ("packed", "suspicious") or "entropy_map" in r.details else ""
     packers = "".join(f'<span class="chip packer">{_e(p)}</span>' for p in r.packers)
     parts = [
         f'<details class="card v v-{v}" id="file-{i}"{opened}>',
-        f'<summary><span class="badge b-{v}">{v}</span>{_meter(r.score, v)}'
+        f'<summary><span class="badge b-{v}">{label(v, lang)}</span>{_meter(r.score, v)}'
         f'<span class="path mono">{_e(r.path)}</span>{packers}</summary><div class="body">',
     ]
     if r.error:
         parts.append(f"<p>{_e(r.error)}</p></div></details>")
         return "".join(parts)
 
+    if "entropy_map" in r.details:
+        parts.append(_profile(r.details["entropy_map"], lang))
     if r.findings:
         top = max(f.score for f in r.findings)
-        parts.append('<h3>Findings</h3><table><thead><tr><th scope="col">Rule</th>'
-                     '<th scope="col">Points</th><th scope="col">Check</th>'
-                     '<th scope="col">Detail</th></tr></thead><tbody>')
+        parts.append(f'<h3>{label("Findings", lang)}</h3><table><thead><tr><th scope="col">{label("Rule", lang)}</th>'
+                     f'<th scope="col">{label("Points", lang)}</th><th scope="col">{label("Check", lang)}</th>'
+                     f'<th scope="col">{label("Detail", lang)}</th></tr></thead><tbody>')
         for f in r.findings:
-            info = RULES.get(f.rule_id)
+            info = catalog.get(f.rule_id)
             tip = f' title="{_e(info.check)}"' if info else ""
             width = round(f.score / top * 48) if top else 0
             parts.append(
                 f'<tr><td class="mono"><abbr class="rule"{tip}>{_e(f.rule_id)}</abbr></td>'
                 f'<td class="mono">+{f.score}<span class="pts" style="width:{width}px"></span></td>'
-                f"<td>{_e(f.title)}</td><td>{_e(f.detail)}</td></tr>")
+                f"<td>{_e(label(f.rule_id, lang, f.title))}</td><td>{_e(f.detail)}</td></tr>")
         parts.append("</tbody></table>")
     else:
-        parts.append('<p class="muted">No rule fired.</p>')
+        parts.append(f'<p class="muted">{label("No rule fired.", lang)}</p>')
 
-    parts.append('<h3>File</h3><dl class="facts">'
-                 f'<dt>Type</dt><dd>{_e(kind(r))}</dd>'
+    parts.append(f'<h3>{label("File", lang)}</h3><dl class="facts">'
+                 f'<dt>{label("Type", lang)}</dt><dd>{_e(kind(r))}</dd>'
                  f'<dt>SHA-256</dt><dd class="mono"><span class="copy" '
                  f'title="click to select">{_e(r.sha256)}</span></dd>')
     for k, val in r.details.items():
         if k in HIDDEN:
             continue
-        parts.append(f'<dt>{_e(LABELS.get(k, k))}</dt><dd class="mono">{_e(val)}</dd>')
+        if k == "change":
+            val = change_text(val, r.score, lang)
+        parts.append(f'<dt>{_e(label(k, lang, LABELS.get(k, k)))}</dt><dd class="mono">{_e(val)}</dd>')
     parts.append("</dl>")
 
     if r.regions:
-        label = "Sections" if r.format == "pe" else "Segments"
-        parts.append(f'<h3>{label}</h3><table><thead><tr><th scope="col">Name</th>'
-                     '<th scope="col">Perms</th><th scope="col" class="num">Raw</th>'
-                     '<th scope="col" class="num">Virtual</th><th scope="col">Entropy</th>'
+        region_title = label("Sections" if r.format == "pe" else "Segments", lang)
+        parts.append(f'<h3>{region_title}</h3><table><thead><tr><th scope="col">{label("Name", lang)}</th>'
+                     f'<th scope="col">{label("Perms", lang)}</th><th scope="col" class="num">{label("Raw", lang)}</th>'
+                     f'<th scope="col" class="num">{label("Virtual", lang)}</th><th scope="col">{label("Entropy", lang)}</th>'
                      "</tr></thead><tbody>")
         for g in r.regions:
             parts.append(
@@ -260,11 +280,14 @@ def _card(i: int, r: Report) -> str:
                 f'<td><div class="entcell"><span class="mono">{g.entropy:.2f}</span>'
                 f"{_entropy_bar(g.entropy)}</div></td></tr>")
         parts.append("</tbody></table>")
-    parts.append('<p class="top"><a href="#top">↑ back to overview</a></p></div></details>')
+    parts.append(f'<p class="top"><a href="#top">↑ {label("back to overview", lang)}</a></p></div></details>')
     return "".join(parts)
 
 
-def render(reports: list[Report]) -> str:
+def render(reports: list[Report], *, lang: str = "en", policy: Policy = DEFAULT_POLICY) -> str:
+    if lang not in ("en", "ja"):
+        raise ValueError("unknown language")
+    catalog = policy.catalog
     counts = Counter(_verdict(r) for r in reports)
     order = {"packed": 0, "suspicious": 1, "error": 2, "clean": 3}
     rows = list(enumerate(sorted(reports, key=lambda r: (order[_verdict(r)], -r.score, r.path))))
@@ -273,22 +296,27 @@ def render(reports: list[Report]) -> str:
     radios = [f'<input class="flt" type="radio" name="flt" id="f-{k}"'
               f'{" checked" if k == "all" else ""} aria-label="show {k}">'
               for k in ("all", *VERDICTS)]
-    tiles = ['<label class="t-all" for="f-all"><b>' f"{len(reports)}</b>all files</label>"]
-    tiles += [f'<label class="t-{k}" for="f-{k}"><b>{counts.get(k, 0)}</b>{k}</label>'
+    tiles = [f'<label class="t-all" for="f-all"><b>' f"{len(reports)}</b>{label('all files', lang)}</label>"]
+    tiles += [f'<label class="t-{k}" for="f-{k}"><b>{counts.get(k, 0)}</b>{label(k, lang)}</label>'
               for k in VERDICTS]
-    legend = (f'<p class="legend"><span><i class="f-clean"></i>clean 0–{SUSPICIOUS - 1}</span>'
-              f'<span><i class="f-suspicious"></i>suspicious {SUSPICIOUS}–{PACKED - 1}</span>'
-              f'<span><i class="f-packed"></i>packed {PACKED}–100</span>'
-              "<span>· each rule adds points · click a tile to filter</span></p>")
+    hint = ("ルールごとに加点 · 判定を選んで絞り込み" if lang == "ja"
+            else "each rule adds points · click a tile to filter")
+    legend = (f'<p class="legend"><span><i class="f-clean"></i>{label("clean", lang)} 0–{policy.suspicious - 1}</span>'
+              f'<span><i class="f-suspicious"></i>{label("suspicious", lang)} {policy.suspicious}–{policy.packed - 1}</span>'
+              f'<span><i class="f-packed"></i>{label("packed", lang)} {policy.packed}–100</span>'
+              f"<span>· {hint}</span></p>")
 
     if reports:
-        main = (f"{_overview(rows)}<h2>Details</h2>"
-                + "".join(_card(i, r) for i, r in rows))
+        main = (f"{_overview(rows, lang)}<h2>{label('Details', lang)}</h2>"
+                + "".join(_card(i, r, lang, catalog) for i, r in rows))
     else:
-        main = '<div class="panel empty">No files to show.</div>'
+        main = f'<div class="panel empty">{label("No files to show.", lang)}</div>'
 
+    footer = ("静的解析のみを行い、ファイルは実行していません。高スコアは悪意の証明ではありません。"
+              if lang == "ja" else "Static analysis only: no file was executed. A high score "
+              "can indicate packing or obfuscation in both legitimate programs and malware.")
     return (
-        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        f'<!doctype html><html lang="{lang}"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
         "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; "
         "style-src 'unsafe-inline'\">"
@@ -296,14 +324,11 @@ def render(reports: list[Report]) -> str:
         f"<style>{CSS}</style></head><body>"
         + "".join(radios)
         + '<div class="wrap" id="top"><header>'
-        f"<h1>furoshiki <span>report</span></h1>"
-        f'<p class="meta">{len(reports)} files · generated {_e(now)} · furoshiki {_e(__version__)}'
+        f"<h1>furoshiki <span>{label('report', lang)}</span></h1>"
+        f'<p class="meta">{len(reports)} {label("files", lang)} · {label("generated", lang)} {_e(now)} · furoshiki {_e(__version__)}'
         "</p></header>"
         + legend
         + f'<nav class="filters" aria-label="filter by verdict">{"".join(tiles)}</nav>'
         + f"<main>{main}</main>"
-        + "<footer>Static analysis only: no file was executed. A high score means the file "
-        "hides its contents (packing / obfuscation), which malware does but so do some "
-        "legitimate programs. Treat it as “needs a closer look”, not as proof.</footer>"
-        "</div></body></html>\n"
+        + f"<footer>{footer}</footer></div></body></html>\n"
     )

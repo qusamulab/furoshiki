@@ -1,0 +1,45 @@
+name: Furoshiki static scan
+description: Check PE, ELF, APK and Mach-O files for packing and obfuscation
+inputs:
+  path:
+    description: File or directory to scan recursively
+    required: true
+  format:
+    description: text, json, html, sarif or yara
+    default: sarif
+  output:
+    description: Report file
+    default: furoshiki.sarif
+  fail-score:
+    description: Optional minimum score that fails the step
+    default: ''
+  jobs:
+    description: Parallel workers
+    default: '1'
+  config:
+    description: Optional trusted TOML file
+    default: ''
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Scan artifacts
+      shell: bash
+      env:
+        SCAN_PATH: ${{ inputs.path }}
+        OUTPUT: ${{ inputs.output }}
+        FORMAT: ${{ inputs.format }}
+        SCORE: ${{ inputs.fail-score }}
+        JOBS: ${{ inputs.jobs }}
+        CONFIG: ${{ inputs.config }}
+      run: |
+        set -euo pipefail
+        venv="$(mktemp -d "$RUNNER_TEMP/furoshiki.XXXXXXXX")"
+        python3 -m venv "$venv"
+        "$venv/bin/python" -m pip install --quiet "$GITHUB_ACTION_PATH"
+        args=(--recursive --jobs "$JOBS" --format "$FORMAT" --output "$OUTPUT")
+        if [[ -n "$SCORE" ]]; then args+=(--fail-score "$SCORE"); fi
+        if [[ -n "$CONFIG" ]]; then args+=(--config "$CONFIG"); fi
+        "$venv/bin/furoshiki" "${args[@]}" -- "$SCAN_PATH"

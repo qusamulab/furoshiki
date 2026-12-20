@@ -8,7 +8,7 @@ from pathlib import Path
 from furoshiki.catalog import RULES
 
 ROOT = Path(__file__).resolve().parent.parent
-FORMATS = {"0": "pe", "1": "elf", "2": "apk"}
+FORMATS = {"0": "pe", "1": "elf", "2": "apk", "3": "macho"}
 
 
 def ids_in_code() -> set[str]:

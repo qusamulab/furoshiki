@@ -58,6 +58,7 @@ class PEInfo:
     rich: RichHeader | None = None
     is_dotnet: bool = False
     data: bytes = field(default=b"", repr=False)  # whole file, for string scans
+    authenticode: dict = field(default_factory=dict)
 
     def ep_section(self) -> Section | None:
         for s in self.sections:

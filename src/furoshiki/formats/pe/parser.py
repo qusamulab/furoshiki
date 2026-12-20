@@ -8,7 +8,7 @@ import pefile
 
 from ...entropy import shannon
 from ...errors import UnsupportedFormatError
-from . import rich
+from . import authenticode, rich
 from .model import PEInfo, Section
 
 EP_READ = 64
@@ -86,7 +86,14 @@ def parse(data: bytes) -> PEInfo:
     dirs = pe.OPTIONAL_HEADER.DATA_DIRECTORY
     is_dotnet = len(dirs) > com and dirs[com].VirtualAddress != 0
 
+    security = pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_SECURITY"]
+    table = dirs[security] if len(dirs) > security else None
+    signature = authenticode.inspect(data, table.VirtualAddress, table.Size) if table else {
+        "status": "absent"
+    }
+
     return PEInfo(
+        authenticode=signature,
         sha256=hashlib.sha256(data).hexdigest(),
         size=len(data),
         is_64bit=pe.OPTIONAL_HEADER.Magic == pefile.OPTIONAL_HEADER_MAGIC_PE_PLUS,

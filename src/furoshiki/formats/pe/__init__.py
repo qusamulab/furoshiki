@@ -28,6 +28,7 @@ class _PE:
                 "bits": 64 if info.is_64bit else 32,
                 "imphash": info.imphash or None,
                 "rich_valid": info.rich.valid if info.rich else None,
+                "authenticode": info.authenticode,
                 "dotnet": info.is_dotnet,
                 "entry_bytes": info.ep_bytes[:ENTRY_BYTES].hex() or None,
             },

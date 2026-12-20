@@ -1,6 +1,6 @@
-"""furoshiki: static packer / obfuscation detector for PE, ELF and APK files.
+"""furoshiki: static packer / obfuscation detector for PE, ELF, Mach-O and APK files.
 
-The tool only *reads* files. It never executes, loads or unpacks samples.
+The tool only *reads* files. It never executes samples.
 """
 
 from .analyzer import analyze_bytes, analyze_file

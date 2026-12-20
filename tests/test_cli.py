@@ -156,11 +156,11 @@ def test_single_missing_file_has_no_summary(capsys):
 def test_streaming_output_releases_previous_reports(monkeypatch, capsys, fmt):
     refs = []
 
-    def track(path):
+    def track(path, **kwargs):
         # The loop can still hold the immediately preceding result.
         if len(refs) >= 2:
             assert refs[-2]() is None
-        report = analyze_file(path)
+        report = analyze_file(path, **kwargs)
         refs.append(weakref.ref(report))
         return report
 

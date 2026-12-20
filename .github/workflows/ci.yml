@@ -24,3 +24,12 @@ jobs:
       - run: uv run pytest -q
       - name: CLI smoke test
         run: uv run furoshiki --version
+      - name: Exercise the composite action
+        if: matrix.python-version == '3.12'
+        uses: ./
+        with:
+          path: tests/fixtures
+          jobs: '2'
+      - name: Check the SARIF report
+        if: matrix.python-version == '3.12'
+        run: python3 -c 'import json; assert json.load(open("furoshiki.sarif"))["runs"][0]["results"]'
