@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from ..formats.base import HIGH_ENTROPY
 from ..report import Report
 from ..scan import BatchScan
+from .labels import change_text, label
 
 VERDICT_COLOR = {"packed": "31", "suspicious": "33", "clean": "32", "error": "35"}
 
@@ -26,6 +27,8 @@ class Style:
     color: bool = False
     unicode: bool = True
     width: int | None = None  # truncate finding details to this width (terminal only)
+
+    lang: str = "en"
 
     def sgr(self, text: str, code: str) -> str:
         return f"\033[{code}m{text}\033[0m" if self.color else text
@@ -58,8 +61,10 @@ def fmt_value(v: object) -> str:
         return "-"
     if isinstance(v, bool):
         return "yes" if v else "no"
+    if isinstance(v, list):
+        return " / ".join(fmt_value(x) for x in v) or "-"
     if isinstance(v, dict):
-        return ",".join(f"{k}:{x}" for k, x in v.items()) or "-"
+        return ", ".join(f"{k}: {fmt_value(x)}" for k, x in v.items()) or "-"
     return str(v)
 
 
@@ -72,6 +77,8 @@ def kind(r: Report) -> str:
         return f"ELF {d.get('machine', '?')}"
     if r.format == "apk":
         return "APK"
+    if r.format == "macho":
+        return "Mach-O " + ", ".join(d["architectures"])
     return r.format.upper()
 
 
@@ -81,39 +88,68 @@ def _truncate(text: str, room: int, style: Style) -> str:
     return text[: room - 1] + ("…" if style.unicode else "~")
 
 
-def render(r: Report, color: bool = False, verbose: bool = False,
-           style: Style | None = None) -> str:
+def render(
+    r: Report, color: bool = False, verbose: bool = False, style: Style | None = None
+) -> str:
     style = style or Style(color=color)
     if r.error:
-        return f"{style.verdict('ERROR', 'error'):<10}       {r.path}\n   {style.dim(r.error)}"
+        badge = style.verdict(label("error", style.lang).upper(), "error")
+        return f"{badge:<10}       {r.path}\n   {style.dim(r.error)}"
 
-    label = style.verdict(f"{r.verdict.upper():<10}", r.verdict)
+    badge = style.verdict(f"{label(r.verdict, style.lang).upper():<10}", r.verdict)
     meta = [kind(r)] + ([", ".join(r.packers)] if r.packers else [])
-    head = (f"{label} {r.score:>3}{style.bar(r.score, r.verdict)}  {style.bold(r.path)}  "
-            + style.dim(f"{style.dot} " + f" {style.dot} ".join(meta)))
+    head = (
+        f"{badge} {r.score:>3}{style.bar(r.score, r.verdict)}  {style.bold(r.path)}  "
+        + style.dim(f"{style.dot} " + f" {style.dot} ".join(meta))
+    )
     lines = [head]
 
-    title_w = max((len(f.title) for f in r.findings), default=0)
-    for f in r.findings:
-        prefix = f"   +{f.score:<3} {f.rule_id}  {f.title:<{title_w}}  "
-        detail = f.detail if verbose else _truncate(
-            f.detail, (style.width or 0) - len(prefix), style)
-        lines.append(f"   {style.bold(f'+{f.score:<3}')} {style.dim(f.rule_id)}  "
-                     f"{f.title:<{title_w}}  {style.dim(detail)}")
+    if "change" in r.details:
+        lines.append("   " + change_text(r.details["change"], r.score, style.lang))
+    if "entropy_map" in r.details:
+        bars = "▁▂▃▄▅▆▇█" if style.unicode else " .:-=+*#"
+        graph = "".join(bars[min(7, int(v))] for v in r.details["entropy_map"])
+        lines.append(f"   {label('Entropy map', style.lang)}  0% {graph} 100%")
+    titles = [label(f.rule_id, style.lang, f.title) for f in r.findings]
+    title_w = max(map(len, titles), default=0)
+    for f, title in zip(r.findings, titles, strict=True):
+        prefix = f"   +{f.score:<3} {f.rule_id}  {title:<{title_w}}  "
+        detail = (
+            f.detail if verbose else _truncate(f.detail, (style.width or 0) - len(prefix), style)
+        )
+        lines.append(
+            f"   {style.bold(f'+{f.score:<3}')} {style.dim(f.rule_id)}  "
+            f"{title:<{title_w}}  {style.dim(detail)}"
+        )
 
     if verbose:
         lines.append(style.dim(f"   sha256 {r.sha256}"))
         if r.details:
-            lines.append(style.dim("   " + "  ".join(f"{k}={fmt_value(v)}"
-                                                    for k, v in r.details.items())))
+            lines.append(
+                style.dim(
+                    "   "
+                    + "  ".join(
+                        f"{k}={fmt_value(v)}"
+                        for k, v in r.details.items()
+                        if k not in ("entropy_map", "change")
+                    )
+                )
+            )
         if r.regions:
-            lines.append(style.dim("   " + ("sections" if r.format == "pe" else "segments")))
+            lines.append(
+                style.dim(
+                    "   "
+                    + label("Sections" if r.format == "pe" else "Segments", style.lang).lower()
+                )
+            )
         for g in r.regions:
             ent = f"{g.entropy:.2f}"
             if g.entropy >= HIGH_ENTROPY:
                 ent = style.verdict(ent, "packed")
-            lines.append(f"     {g.name or '<noname>':<10} {g.perms}  raw 0x{g.raw_size:<8x} "
-                         f"virt 0x{g.virtual_size:<8x} entropy {ent}")
+            lines.append(
+                f"     {g.name or '<noname>':<10} {g.perms}  raw 0x{g.raw_size:<8x} "
+                f"virt 0x{g.virtual_size:<8x} entropy {ent}"
+            )
     return "\n".join(lines)
 
 
@@ -122,21 +158,43 @@ def render_summary(batch: BatchScan, missing: int, seconds: float, style: Style)
     skipped = counts["unsupported"]
     total = batch.total
     parts = [f"{total} file{'s' if total != 1 else ''} in {seconds:.1f}s"]
+    ja = style.lang == "ja"
+    if ja:
+        parts = [f"{total} 件（{seconds:.1f} 秒）"]
     for v in ("packed", "suspicious", "clean", "error"):
         if counts.get(v):
-            parts.append(style.verdict(f"{counts[v]} {v}", v))
+            parts.append(style.verdict(f"{counts[v]} {label(v, style.lang)}", v))
     if skipped:
-        parts.append(style.dim(f"{skipped} skipped (not PE/ELF/APK)"))
+        parts.append(
+            style.dim(
+                f"{skipped} 件をスキップ" if ja else f"{skipped} skipped (not PE/ELF/APK/Mach-O)"
+            )
+        )
     if missing:
-        parts.append(style.verdict(f"{missing} not found", "error"))
-    lines = [style.dim("─" * 60 if style.unicode else "-" * 60),
-             f" {style.dot} ".join(parts)]
+        parts.append(
+            style.verdict(
+                f"{missing} 件が見つかりません" if ja else f"{missing} not found", "error"
+            )
+        )
+    lines = [style.dim("─" * 60 if style.unicode else "-" * 60), f" {style.dot} ".join(parts)]
     packers = batch.packers
     if packers:
         times = "×" if style.unicode else "x"
-        lines.append("packers: " + ", ".join(f"{p} {times}{n}" for p, n in packers.most_common()))
+        lines.append(
+            label("Packers", style.lang).lower()
+            + ": "
+            + ", ".join(f"{p} {times}{n}" for p, n in packers.most_common())
+        )
     flagged = counts.get("packed", 0) + counts.get("suspicious", 0)
-    if flagged:
-        lines.append(style.dim("tip: -v shows sections and details, -f html -o report.html "
-                               "writes a shareable report, --explain FRxxx describes a rule"))
+    if flagged and ja:
+        lines.append(
+            style.dim("詳細は -v、HTML 出力は -f html -o report.html を指定してください。")
+        )
+    elif flagged:
+        lines.append(
+            style.dim(
+                "tip: -v shows sections and details, -f html -o report.html "
+                "writes a shareable report, --explain FRxxx describes a rule"
+            )
+        )
     return "\n".join(lines)

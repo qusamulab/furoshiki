@@ -22,6 +22,7 @@ from .model import ApkEntry, ApkInfo
 
 ZIP_MAGIC = b"PK\x03\x04"
 MAX_ENTRIES = 20000
+MAX_TOTAL_READ = 256 * 1024 * 1024
 MAX_DEX_READ = 64 * 1024 * 1024
 MAX_LIB_READ = 32 * 1024 * 1024
 MAX_LIBS = 64
@@ -46,6 +47,8 @@ def _read(zf: zipfile.ZipFile, info: zipfile.ZipInfo, limit: int) -> bytes:
 
 def is_apk(data: bytes) -> bool:
     if data[:4] != ZIP_MAGIC:
+        return False
+    if data.count(b"PK\x01\x02") > MAX_ENTRIES:
         return False
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
@@ -74,6 +77,7 @@ def parse(data: bytes) -> ApkInfo:
         libs: dict[str, bytes] = {}
         manifest = b""
 
+        remaining = MAX_TOTAL_READ
         for info in infos:
             name = info.filename
             if name in seen and name not in dups:
@@ -86,17 +90,25 @@ def parse(data: bytes) -> ApkInfo:
             is_lib = name.startswith("lib/") and name.endswith(".so")
 
             if is_root_dex:
-                body = _read(zf, info, MAX_DEX_READ)
+                limit = MAX_DEX_READ
+            elif is_lib and len(libs) < MAX_LIBS:
+                limit = MAX_LIB_READ
+            elif name == "AndroidManifest.xml":
+                limit = MANIFEST_READ
+            else:
+                limit = SAMPLE_READ
+            requested = min(info.file_size, limit)
+            if requested > remaining:
+                raise NotAPKError("APK read budget exceeded")
+            body = _read(zf, info, limit)
+            remaining -= requested
+            if is_root_dex:
                 dex_infos[name] = dex.parse(body)
                 dex_data[name] = body
             elif is_lib and len(libs) < MAX_LIBS:
-                body = _read(zf, info, MAX_LIB_READ)
                 libs[name] = body
             elif name == "AndroidManifest.xml":
-                body = _read(zf, info, MANIFEST_READ)
                 manifest = body
-            else:
-                body = _read(zf, info, SAMPLE_READ)
 
             entries.append(ApkEntry(
                 name=name, size=info.file_size, compressed_size=info.compress_size,

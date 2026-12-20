@@ -5,8 +5,9 @@ same way, hiding what is inside. **furoshiki** looks at how a file is wrapped
 and tells you whether its contents are being hidden, without ever unwrapping it.
 
 It is a static packer / obfuscation detector for **Windows PE**,
-**Linux ELF** and **Android APK** files. Files are only read: nothing is
-executed, loaded, installed or unpacked.
+**Linux ELF**, **macOS Mach-O** (thin and universal) and **Android APK**
+files. It never executes, loads or installs a sample. Optional archive
+scans read members in memory.
 
 ## Usage
 
@@ -21,6 +22,106 @@ uv run furoshiki -r ./samples -f sarif -o furoshiki.sarif     # SARIF for code s
 uv run furoshiki -r ./samples -f yara -o hunt.yar             # YARA hunting rules
 ```
 
+## Batch scans and comparison
+
+```sh
+uv run furoshiki -r dist/ --jobs 4 --cache --json -o before.jsonl
+uv run furoshiki -r dist/ --baseline before.jsonl --entropy-map --lang ja
+uv run furoshiki --archives bundle.tar.gz -f html --entropy-map -o report.html
+uv run furoshiki --web --port 8765 --lang ja --entropy-map
+```
+
+- `-j` / `--jobs` starts 1–32 worker processes, default 1. Results preserve input
+  order. Each worker can hold a full file in memory. Start small for large files.
+- `--cache` stores JSON reports under `~/.cache/furoshiki`. `--cache-dir DIR`
+  enables a custom location. Use a private, trusted directory separate from
+  samples. Cache keys include SHA-256, scanner version, scoring thresholds,
+  custom rules and entropy settings. A hit still reads the file to hash it.
+  Delete the directory to clear the cache. Reports may contain sensitive metadata.
+- `--baseline FILE` reads a previous JSON Lines scan. Use the same input paths
+  and working directory. Capture the baseline without `--only-flagged`.
+  A new path is **new**, a flagged file that becomes clean is **resolved**,
+  and a change to hash, score or verdict is **changed**. Other files are
+  **unchanged**. JSON includes `details.change` with status, previous score and
+  delta. Paths absent from this scan are listed separately as `NOT SCANNED`
+  because a file can be removed, excluded or unsupported. With non-text output
+  the summary goes to stderr. `--quiet` suppresses it.
+- `--entropy-map` computes Shannon entropy across up to 64 consecutive ranges
+  covering the whole file. Text shows a sparkline, HTML shows a chart with a
+  7.2-bit marker, and JSON includes `details.entropy_map`. This does not add points.
+- `--lang ja` localizes verdicts, finding titles, headings and summaries in text
+  and HTML. Technical evidence, metadata keys, CLI diagnostics and machine-readable
+  formats retain their original language. The default is `en`.
+- PE reports include `details.authenticode` with embedded PKCS#7 certificate
+  subjects, issuers, serial numbers and expiration dates when readable.
+  Certificate presence alone establishes neither file integrity nor publisher
+  trust. The scanner does not validate signatures, chains or revocation.
+
+### Archives
+
+`--archives` enables one level of ZIP (stored or deflated), TAR and gzip TAR.
+Members are analyzed in memory and labeled `archive!/member`. APKs are analyzed
+as applications first. Embedded archives are not traversed. Links are skipped.
+Invalid paths, duplicate names, encrypted ZIP members and exceeded limits
+produce an error for the archive. Limits are 512 entries, 32 MiB per member
+and 128 MiB in total, including expanded TAR data for gzip. Regular input
+files are capped at 256 MiB. APK parsing uses its own entry and read budgets.
+
+### Local web interface
+
+Start `furoshiki --web` and open the printed loopback URL. Choose a file up
+to 32 MiB and select English or Japanese. Each upload is analyzed in memory
+on the same computer. The server accepts no filesystem paths and disables
+the report cache. Use `--archives` for archive uploads. Stop with Ctrl+C.
+The server is single-user. Keep it local and use an isolated machine for
+untrusted samples.
+
+### Configuration and custom rules
+
+Supply a trusted file explicitly with `--config furoshiki.toml`. CLI options
+override TOML values. Repeat `--exclude` to add patterns matched against
+relative paths or basenames. Boolean flags also accept their negative form,
+for example `--no-cache` and `--no-recursive`.
+
+```toml
+[scan]
+recursive = true
+jobs = 4
+exclude = ["node_modules/**", ".git/**", "*.tmp"]
+cache = true
+archives = false
+entropy_map = true
+rules = "rules.yml"
+
+[scoring]
+suspicious = 30
+packed = 60
+
+[output]
+format = "html"
+lang = "ja"
+```
+
+Rules are relative to the TOML file. You can also use `--rules rules.yml`
+directly. YAML accepts a list of up to 128 rules. Each rule matches one
+literal UTF-8 `text` or `hex` byte pattern (1–4096 bytes) once per file,
+and contributes 1–100 points. Use unique uppercase IDs and a format of
+`pe`, `elf`, `macho` or `apk`. Configured rules appear in `--list-rules`
+and `--explain`. No scripts or expressions are evaluated.
+
+```yaml
+- id: LOCAL001
+  format: pe
+  title: Internal test build marker
+  points: 5
+  text: "EXAMPLE-TEST-BUILD"
+- id: LOCAL002
+  format: macho
+  title: Internal lab marker
+  points: 5
+  hex: "4c 41 42 2d 44 45 4d 4f"
+```
+
 ## Output formats
 
 | `-f` | output | notes |
@@ -33,12 +134,12 @@ uv run furoshiki -r ./samples -f yara -o hunt.yar             # YARA hunting rul
 
 ### YARA hunting rules
 
-`-f yara` writes one rule per flagged file. Each rule matches the exact file
+`-f yara` writes one rule per distinct flagged file. Each rule matches the exact file
 (sha256) **or** files that share its packer shape:
 
 - **PE:** entry-point bytes, plus either the same imphash or the same set of section names
 - **ELF:** entry-point bytes, plus the same number of program headers
-- **APK:** sha256 only (APK contents are compressed, so byte patterns don't help)
+- **APK and Mach-O:** exact SHA-256 only
 
 Entry-point operands that change between builds (`call` / `jmp` targets,
 immediates, RIP-relative and displacement operands) are replaced with `??`.
@@ -47,14 +148,25 @@ different program packed with the same UPX version. Review hits before acting on
 
 ### GitHub code scanning
 
+Use the bundled composite action on a Linux runner after checkout and build.
+The action installs the scanner in a temporary environment with Python 3.12.
+Use a trusted revision for the action and its optional `config` input. The
+upload step needs `security-events: write`. To fail the scan step at a
+threshold, set the optional `fail-score` input.
+
 ```yaml
-- run: uvx --from git+https://github.com/qusamulab/furoshiki furoshiki -r dist/ -f sarif -o furoshiki.sarif
+- uses: qusamulab/furoshiki@main
+  with:
+    path: dist/
+    jobs: '4'
+    format: sarif
+    output: furoshiki.sarif
 - uses: github/codeql-action/upload-sarif@v3
   with:
     sarif_file: furoshiki.sarif
 ```
 
-Files that are not PE, ELF or APK are skipped and counted in the summary.
+Files that are not PE, ELF, Mach-O or APK are skipped and counted in the summary.
 
 Example output (colour and score bars appear when writing to a terminal):
 
@@ -66,7 +178,7 @@ PACKED     100 ██████████  pe/cli-64.upx.exe  · PE 64-bit �
    ...
 CLEAN        0 ░░░░░░░░░░  pe/cli-64.exe  · PE 64-bit
 ────────────────────────────────────────────────────────────
-9 files in 0.1s · 4 packed · 4 clean · 1 skipped (not PE/ELF/APK)
+9 files in 0.1s · 4 packed · 4 clean · 1 skipped (not PE/ELF/APK/Mach-O)
 packers: UPX ×4
 ```
 
@@ -118,11 +230,17 @@ Generic MCP client config (`mcpServers` JSON):
 
 | tool | what it does |
 |------|--------------|
-| `scan_file(path)` | Full report for one file |
+| `scan_file(path, entropy_map=null)` | Full report for one file |
 | `scan_directory(path, recursive=false, only_flagged=true, max_files=200)` | Counts per verdict plus reports, highest score first |
 | `list_rules(format=null)` | Every rule with its format and points |
 | `explain_rule(rule_id)` | What one rule checks |
 | `generate_yara(paths, include_clean=false)` | YARA hunting rules for the given files |
+
+Pass `--config furoshiki.toml` when starting the MCP server to share scoring,
+custom rules, entropy, directory recursion, exclusions, archives and jobs
+with the CLI. The server ignores CLI output and cache settings. Archive
+support applies to directory scans. The file limit caps both input paths
+and returned results, and `files_read` counts top-level inputs.
 
 Safety:
 
@@ -134,7 +252,7 @@ Safety:
 
 ## Scoring
 
-Every rule that fires adds points. The total is capped at 100.
+Every rule that fires adds points. The total is capped at 100. Default verdicts follow.
 
 | score | verdict |
 |-------|---------|
@@ -150,12 +268,19 @@ Rules that identify a specific packer or obfuscator also add its name to
 ```
 file ─► formats.detect() ─┬─ PE  ─► parser ─► PEInfo  ─► rules (FR0xx) ─┐
        (magic bytes)      ├─ ELF ─► parser ─► ElfInfo ─► rules (FR1xx) ─┼─► FormatResult ─► Report
+                          ├─ Mach-O ► parser ► Slice[] ► rules (FR3xx) ─┤
                           └─ APK ─► parser ─► ApkInfo ─► rules (FR2xx) ─┘    (score, verdict)
                                                   └─ lib/*.so go through the ELF format
 ```
 
 ```
 src/furoshiki/
+├── arguments.py      # CLI option definitions
+├── config.py         # TOML settings, YAML rules and scoring policy
+├── baseline.py       # path-based JSON Lines comparison
+├── cache.py          # content-addressed report storage
+├── archives.py       # bounded archive member reads
+├── web.py            # loopback upload server and upload.html
 ├── cli.py            # arguments, progress, output selection and CI exit codes
 ├── scan.py           # file discovery, batch analysis, filtering and counts
 ├── analyzer.py       # detect format, run it, score findings into a Report
@@ -169,6 +294,7 @@ src/furoshiki/
     ├── base.py       # Format protocol, FormatResult, shared thresholds
     ├── pe/           # parser (pefile), model, rules, signatures, rich (Rich header)
     ├── elf/          # dependency-free parser (32/64-bit, LE/BE), model, rules
+    ├── macho/        # thin and universal parser, slice model, rules
     └── apk/          # ZIP parser (size-capped), model, dex, rules, signatures
 ```
 
@@ -263,12 +389,23 @@ Each line is one `Report`:
 APK parsing caps every read (64 MiB per DEX, 32 MiB per native library,
 1 MiB for other entries, at most 64 libraries), so zip bombs cannot exhaust memory.
 
+### Mach-O (FR3xx)
+
+| ID | Check | Points |
+|----|-------|--------|
+| FR301 | Active encryption load command | 30 |
+| FR310 | High-entropy executable segment | 25 |
+| FR320 | Writable and executable segment | 15 |
+
+Each rule counts once across all slices. Store encryption can be legitimate.
+
 ## Limitations
 
 - These are static heuristics, so expect some false positives and misses.
   Installers, signed files and files with many compressed resources tend
   to score higher. `sstrip`-ed ELF binaries trigger FR102.
-- Mach-O and iOS IPA are not supported.
+- Mach-O analysis covers segment metadata and encryption commands. iOS IPA
+  has no dedicated parser.
 - APK protector detection relies on public file and class names plus generic
   shape checks. It has been validated on clean F-Droid apps and synthetic
   protector layouts, not on real protected APKs.

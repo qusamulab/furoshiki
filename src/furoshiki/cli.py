@@ -10,35 +10,17 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import TextIO
 
-from . import __version__
-from .catalog import RULES
+from .arguments import build_parser, resolve_options
+from .baseline import Baseline
+from .config import DEFAULT_POLICY, Policy
 from .formats import FORMAT_NAMES
-from .output import DOCUMENT, FORMATS, render_document, render_line
+from .output import DOCUMENT, render_document, render_line
+from .output.labels import label
 from .output.text import Style, render_summary
-from .report import PACKED, SUSPICIOUS, Report
-from .scan import BatchScan, collect_files
+from .report import Report
+from .scan import BatchScan, ScanOptions, collect_files, scan_paths
 
 EXIT_OK, EXIT_ERROR, EXIT_FAIL_SCORE = 0, 1, 2
-
-EPILOG = f"""\
-verdicts:
-  every rule that fires adds points (capped at 100)
-  0-{SUSPICIOUS - 1} clean · {SUSPICIOUS}-{PACKED - 1} suspicious · {PACKED}-100 packed
-
-exit status:
-  0  scan finished
-  1  a path was missing or a file could not be read
-  2  --fail-score was reached (takes precedence over 1)
-
-examples:
-  furoshiki suspicious.exe              scan one file
-  furoshiki -r ~/Downloads --only-flagged
-                                        show only packed / suspicious files
-  furoshiki -r dist/ -f html -o report.html
-                                        write a shareable HTML report
-  furoshiki -r dist/ --fail-score 60    fail a CI job if anything looks packed
-  furoshiki --explain FR002             what does a rule check?
-"""
 
 
 def iter_files(paths: list[str], recursive: bool) -> Iterator[Path]:
@@ -69,43 +51,6 @@ class Progress:
             sys.stderr.flush()
 
 
-def build_parser() -> argparse.ArgumentParser:
-    ap = argparse.ArgumentParser(
-        prog="furoshiki",
-        description="Static packer / obfuscation detector for PE, ELF and APK files. "
-                    "Reads files only; never executes them.",
-        epilog=EPILOG, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("paths", nargs="*", help="files or directories to scan")
-
-    scan = ap.add_argument_group("scanning")
-    scan.add_argument("-r", "--recursive", action="store_true", help="recurse into directories")
-    scan.add_argument("--only-flagged", action="store_true",
-                      help="hide clean files (the summary still counts them)")
-    scan.add_argument("--fail-score", type=int, metavar="N",
-                      help="exit 2 if any file scores >= N (for CI / pipelines)")
-
-    out = ap.add_argument_group("output")
-    out.add_argument("-f", "--format", choices=FORMATS, default="text",
-                     help="text (default), json (JSON Lines), html, sarif or yara")
-    out.add_argument("--json", action="store_const", const="json", dest="format",
-                     help="shorthand for --format json")
-    out.add_argument("-o", "--output", metavar="FILE", help="write output to FILE")
-    out.add_argument("-v", "--verbose", action="store_true",
-                     help="text: full details, sha256 and the section / segment table")
-    out.add_argument("-q", "--quiet", action="store_true",
-                     help="no progress line and no summary")
-    out.add_argument("--color", choices=("auto", "always", "never"), default="auto",
-                     help="colour and score bars (default: auto; NO_COLOR is honoured)")
-    out.add_argument("--no-color", action="store_const", const="never", dest="color",
-                     help="same as --color never")
-
-    info = ap.add_argument_group("rules")
-    info.add_argument("--list-rules", action="store_true", help="list every rule and exit")
-    info.add_argument("--explain", metavar="RULE", help="describe one rule (e.g. FR002) and exit")
-    ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
-    return ap
-
-
 def use_color(choice: str, stream: TextIO) -> bool:
     if choice == "always":
         return True
@@ -120,11 +65,12 @@ def make_style(color: bool, stream: TextIO) -> Style:
     return Style(color=color, unicode=enc.startswith("utf"), width=width)
 
 
-def list_rules(style: Style) -> str:
+def list_rules(style: Style, policy: Policy = DEFAULT_POLICY) -> str:
     lines = []
+    catalog = policy.catalog
     for fmt in FORMAT_NAMES:
         lines.append(style.bold(fmt.upper()))
-        for r in RULES.values():
+        for r in catalog.values():
             if r.format == fmt:
                 lines.append(f"  {style.dim(r.id)}  +{r.points:<3} {r.check}")
         lines.append("")
@@ -132,10 +78,11 @@ def list_rules(style: Style) -> str:
     return "\n".join(lines)
 
 
-def explain(rule_id: str, style: Style) -> tuple[str, bool]:
-    r = RULES.get(rule_id.strip().upper())
+def explain(rule_id: str, style: Style, policy: Policy = DEFAULT_POLICY) -> tuple[str, bool]:
+    catalog = policy.catalog
+    r = catalog.get(rule_id.strip().upper())
     if r is None:
-        close = [i for i in RULES if i.startswith(rule_id.strip().upper()[:4])]
+        close = [i for i in catalog if i.startswith(rule_id.strip().upper()[:4])]
         hint = f" (did you mean {', '.join(close[:5])}?)" if close else ""
         return f"furoshiki: unknown rule {rule_id!r}{hint}; see --list-rules", False
     return (f"{style.bold(r.id)}  {r.format.upper()}  +{r.points} points\n{r.check}", True)
@@ -144,30 +91,65 @@ def explain(rule_id: str, style: Style) -> tuple[str, bool]:
 def main(argv: list[str] | None = None) -> int:
     ap = build_parser()
     args = ap.parse_args(argv)
+    options, baseline = resolve_options(ap, args)
+    policy = options.policy
+    if args.web:
+        from .web import serve
+
+        if args.paths or args.output or baseline:
+            ap.error("--web accepts uploads only")
+        try:
+            serve(args.port, options, args.lang)
+        except OSError as exc:
+            print(f"furoshiki: {exc}", file=sys.stderr)
+            return EXIT_ERROR
+        return EXIT_OK
     out_style = make_style(use_color(args.color, sys.stdout), sys.stdout)
+    out_style.lang = args.lang
 
     if args.list_rules:
-        print(list_rules(out_style))
+        print(list_rules(out_style, policy))
         return EXIT_OK
     if args.explain:
-        text, ok = explain(args.explain, out_style)
+        text, ok = explain(args.explain, out_style, policy)
         print(text, file=sys.stdout if ok else sys.stderr)
         return EXIT_OK if ok else EXIT_ERROR
     if not args.paths:
         ap.error("no files or directories given (try: furoshiki -r .)")
 
-    files, missing = collect_files(args.paths, args.recursive)
+    files, missing = collect_files(args.paths, args.recursive, options.exclude)
+    if options.cache_dir:
+        root = options.cache_dir.resolve()
+        if any(Path(raw).resolve().is_relative_to(root) for raw in args.paths):
+            ap.error("use a separate directory for the scan cache")
+        files = [p for p in files if not p.resolve().is_relative_to(root)]
+    if args.output:
+        target = Path(args.output).resolve()
+        inputs = [Path(raw) for raw in args.paths] + [args.baseline, args.config, args.rules]
+        if any(p and target == p.resolve() for p in inputs):
+            ap.error("output must not overwrite an input file")
+        if Path(args.output).is_symlink() or (target.exists() and target.stat().st_nlink > 1):
+            ap.error("output must not be a link")
+        if target.exists():
+            files = [p for p in files if p.resolve() != target]
     for m in missing:
         print(f"furoshiki: {m}: not found", file=sys.stderr)
-    output = open(args.output, "w", encoding="utf-8") if args.output else nullcontext(sys.stdout)
+    try:
+        output = (
+            open(args.output, "w", encoding="utf-8") if args.output else nullcontext(sys.stdout)
+        )
+    except OSError as exc:
+        print(f"furoshiki: {exc}", file=sys.stderr)
+        return EXIT_ERROR
     with output as out:
-        style = Style(color=args.color == "always") if args.output else out_style
-        batch = _run_scan(args, files, len(missing), out, style)
+        style = Style(color=args.color == "always", lang=args.lang) if args.output else out_style
+        batch = _run_scan(args, files, len(missing), out, style, options, baseline)
 
     if args.output and not args.quiet:
         analyzed = batch.total - batch.counts["unsupported"]
-        print(f"furoshiki: wrote {args.output} ({batch.shown} of {analyzed} files)",
-              file=sys.stderr)
+        print(
+            f"furoshiki: wrote {args.output} ({batch.shown} of {analyzed} files)", file=sys.stderr
+        )
 
     if args.fail_score is not None and batch.max_score >= args.fail_score:
         return EXIT_FAIL_SCORE
@@ -176,39 +158,66 @@ def main(argv: list[str] | None = None) -> int:
     return EXIT_OK
 
 
-def _run_scan(args: argparse.Namespace, files: list[Path], missing: int,
-              out: TextIO, style: Style) -> BatchScan:
+def _run_scan(
+    args: argparse.Namespace,
+    files: list[Path],
+    missing: int,
+    out: TextIO,
+    style: Style,
+    options: ScanOptions,
+    baseline: Baseline | None,
+) -> BatchScan:
     text_mode = args.format == "text"
     document = args.format in DOCUMENT
-    show_progress = not args.quiet and sys.stderr.isatty() and (
-        bool(args.output) or not sys.stdout.isatty() or not text_mode or len(files) > 20
+    show_progress = (
+        not args.quiet
+        and sys.stderr.isatty()
+        and (bool(args.output) or not sys.stdout.isatty() or not text_mode or len(files) > 20)
     )
     progress = Progress(len(files), enabled=show_progress)
-    batch = BatchScan(only_flagged=args.only_flagged)
+    batch = BatchScan(only_flagged=args.only_flagged, baseline=baseline)
     reports: list[Report] = []
     started = time.monotonic()
+    groups = scan_paths(files, options, args.jobs)
     try:
         for i, path in enumerate(files, 1):
             progress.update(i, path)
-            report = batch.scan(path)
-            if report is None:
-                continue
-            if document:
-                reports.append(report)
-            else:
-                progress.clear()
-                print(render_line(report, args.format, verbose=args.verbose, style=style),
-                      file=out, flush=True)
+            for item in next(groups) or [None]:
+                report = batch.record(item)
+                if report is None:
+                    continue
+                if document:
+                    reports.append(report)
+                else:
+                    progress.clear()
+                    print(
+                        render_line(report, args.format, verbose=args.verbose, style=style),
+                        file=out,
+                        flush=True,
+                    )
     finally:
         progress.clear()
+        groups.close()
 
     single_file = len(args.paths) == 1 and len(files) == 1 and not Path(args.paths[0]).is_dir()
     if single_file and batch.counts["unsupported"]:
-        print(f"furoshiki: {files[0]}: unsupported format (expected PE, ELF or APK)",
-              file=sys.stderr)
+        print(
+            f"furoshiki: {files[0]}: unsupported format (expected PE, ELF, Mach-O or APK)",
+            file=sys.stderr,
+        )
     if document:
-        out.write(render_document(reports, args.format))
-    if text_mode and not args.quiet and files and len(files) + missing > 1:
+        out.write(render_document(reports, args.format, lang=args.lang, policy=options.policy))
+    if baseline and not args.quiet:
+        stream = out if text_mode else sys.stderr
+        for old in sorted(baseline.previous):
+            print(("未検出" if args.lang == "ja" else "NOT SCANNED"), old, file=stream)
+
+        if baseline.counts:
+            print(
+                " · ".join(f"{n} {label(k, args.lang)}" for k, n in baseline.counts.items()),
+                file=stream,
+            )
+    if text_mode and not args.quiet and batch.total and batch.total + missing > 1:
         print(render_summary(batch, missing, time.monotonic() - started, style), file=out)
     return batch
 

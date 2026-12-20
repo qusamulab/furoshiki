@@ -3,10 +3,11 @@ from __future__ import annotations
 from .apk import APK
 from .base import Format, FormatResult
 from .elf import ELF
+from .macho import MACHO
 from .pe import PE
 
 # Checked in order; the first format that matches wins.
-FORMATS: list[Format] = [PE, ELF, APK]
+FORMATS: list[Format] = [PE, ELF, APK, MACHO]
 FORMAT_NAMES = tuple(fmt.name for fmt in FORMATS)
 
 

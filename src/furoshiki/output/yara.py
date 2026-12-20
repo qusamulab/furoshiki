@@ -117,6 +117,8 @@ def _rule(r: Report) -> str | None:
             strings.append(f"        $ep = {_hex(ep)}")
             loose.append(f"($ep at elf.entry_point and "
                          f"elf.number_of_segments == {_segments(r)})")
+    elif r.format == "macho":
+        head = "true"  # exact hash only
     elif r.format == "apk":
         head = "uint32(0) == 0x04034B50"
     else:
@@ -137,7 +139,8 @@ def _segments(r: Report) -> int:
 def render(reports: list[Report], include_clean: bool = False) -> str:
     chosen = [r for r in reports
               if not r.error and (include_clean or r.verdict != "clean")]
-    rules = [x for x in (_rule(r) for r in chosen) if x]
+    unique = {r.sha256: r for r in chosen}
+    rules = [x for x in (_rule(r) for r in unique.values()) if x]
     modules = {"hash"}
     if any(r.format == "pe" for r in chosen):
         modules.add("pe")

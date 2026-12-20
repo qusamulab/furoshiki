@@ -43,9 +43,15 @@ def test_lists_all_tools_as_read_only(server):
     async def go():
         async with Client(server) as c:
             return (await c.list_tools()).tools
+
     tools = run(go())
-    assert {t.name for t in tools} == {"scan_file", "scan_directory", "list_rules",
-                                       "explain_rule", "generate_yara"}
+    assert {t.name for t in tools} == {
+        "scan_file",
+        "scan_directory",
+        "list_rules",
+        "explain_rule",
+        "generate_yara",
+    }
     assert all(t.annotations.read_only_hint for t in tools)
     assert all(t.description for t in tools)
 
@@ -97,8 +103,9 @@ def test_scan_directory_counts_and_filters(server):
 
 
 def test_scan_directory_max_files(server):
-    r = payload(run(call(server, "scan_directory",
-                         {"path": "pe", "max_files": 2, "only_flagged": False})))
+    r = payload(
+        run(call(server, "scan_directory", {"path": "pe", "max_files": 2, "only_flagged": False}))
+    )
     assert r["files_read"] == 2 and r["truncated"] is True
 
 
@@ -128,6 +135,7 @@ def test_stdio_round_trip():
     async def go():
         async with Client(params) as c:
             return await c.call_tool("scan_file", {"path": "elf/ninja.upx.elf"})
+
     r = payload(run(go()))
     assert r["format"] == "elf" and r["verdict"] == "packed"
 
@@ -141,8 +149,31 @@ def test_directory_limit_counts_hidden_files_and_only_truncates_with_more(tmp_pa
     assert result["files_read"] == 2 and not result["truncated"]
     assert result["reports"] == []
     assert result["counts"] == {
-        "packed": 0, "suspicious": 0, "clean": 1, "error": 0, "unsupported": 1
+        "packed": 0,
+        "suspicious": 0,
+        "clean": 1,
+        "error": 0,
+        "unsupported": 1,
     }
     shutil.copy(PE_FIXTURES / "cli-64.upx.exe", tmp_path / "c.exe")
     limited = payload(run(call(server, "scan_directory", args)))
     assert limited == {**result, "truncated": True}
+
+
+def test_mcp_config_and_entropy(tmp_path):
+    from furoshiki.config import load_config
+
+    (tmp_path / "rules.yml").write_text(
+        "- {id: LOCAL, format: pe, title: Header, points: 7, text: MZ}"
+    )
+    config = tmp_path / "settings.toml"
+    config.write_text('[scan]\nrules="rules.yml"\nexclude=["*.upx.exe"]\n[scoring]\nsuspicious=5')
+    configured = create_server([PE_FIXTURES], load_config(config))
+    result = payload(
+        run(call(configured, "scan_file", {"path": "cli-64.exe", "entropy_map": True}))
+    )
+    assert result["verdict"] == "suspicious" and len(result["details"]["entropy_map"]) == 64
+    info = payload(run(call(configured, "explain_rule", {"rule_id": "LOCAL"})))
+    assert info["points"] == 7
+    directory = payload(run(call(configured, "scan_directory", {"path": "."})))
+    assert directory["counts"]["suspicious"] == 2 and directory["files_read"] == 2

@@ -96,6 +96,9 @@ RULES: dict[str, RuleInfo] = {r.id: r for r in [
              "ZIP entries flagged as encrypted (fake encryption against analysis tools)"),
     RuleInfo("FR241", "apk", 10,
              "Duplicate ZIP entry names"),
+    RuleInfo("FR301", "macho", 30, "Encryption load command with an active cryptid"),
+    RuleInfo("FR310", "macho", 25, "High-entropy executable segment"),
+    RuleInfo("FR320", "macho", 15, "Writable + executable segment"),
 ]}
 
 

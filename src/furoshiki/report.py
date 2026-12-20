@@ -32,7 +32,7 @@ class Region:
 @dataclass
 class Report:
     path: str
-    format: str  # "pe" | "elf" | "apk"
+    format: str  # "pe" | "elf" | "apk" | "macho"
     sha256: str
     score: int
     verdict: str
@@ -57,10 +57,10 @@ def packer_names(findings: list[Finding]) -> list[str]:
     return sorted({f.packer for f in findings if f.packer})
 
 
-def verdict_for(score: int) -> str:
-    if score >= PACKED:
+def verdict_for(score: int, suspicious: int = SUSPICIOUS, packed: int = PACKED) -> str:
+    if score >= packed:
         return "packed"
-    if score >= SUSPICIOUS:
+    if score >= suspicious:
         return "suspicious"
     return "clean"
 

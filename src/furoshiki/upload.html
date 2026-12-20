@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="@lang@">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>furoshiki · Local scanner</title>
+<style>
+*{box-sizing:border-box}
+body{background:#f6f6f2;color:#152541;margin:0;font:16px/1.55 system-ui,sans-serif}
+main{max-width:1100px;margin:auto;padding:24px}
+header,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{padding:0 0 20px;border-bottom:1px solid #d5d9df}
+b{font-size:22px;letter-spacing:-.8px}
+mark{display:inline-block;width:20px;height:20px;background:linear-gradient(135deg,#3758c4 50%,#839cf5 50%);transform:rotate(45deg);margin:0 12px 0 4px;border-radius:3px}
+select,button,input::file-selector-button{font:inherit;border-radius:8px;border:1px solid #cad0dd;padding:9px 15px;background:white;color:inherit;cursor:pointer}
+button{font-weight:650;background:#2547c4;color:white;border:0;padding:12px 26px}
+button:disabled{opacity:.5;cursor:wait}
+form{margin:7vh auto 28px;max-width:720px;background:white;border:1px solid #dfe2e7;box-shadow:0 12px 36px #20345809;border-radius:20px;padding:clamp(20px,4vw,44px)}
+h1{line-height:1.25;font-size:clamp(26px,4vw,38px);letter-spacing:-1px;margin:0}
+p{color:#526079}
+input{width:100%;background:#f6f8fe;border:1px dashed #8fa0cc;border-radius:12px;padding:28px 16px;margin:12px 0 22px;font:inherit}
+input::file-selector-button{margin-right:12px}
+small{color:#506487}output{color:#a43822}
+iframe{border:1px solid #dfe2e7;border-radius:14px;width:100%;height:80vh;background:white}
+</style>
+<main>
+<header><b><mark></mark>furoshiki</b><select aria-label="Language"><option value="en">English</option><option value="ja">日本語</option></select></header>
+<form>
+<h1></h1><p></p>
+<input type="file" required aria-label="File">
+<div class="row"><small>PE · ELF · APK · Mach-O &nbsp; / &nbsp; ≤ 32 MiB</small><button></button></div>
+<output role="status"></output>
+</form>
+<iframe title="Report" hidden sandbox="allow-same-origin"></iframe>
+</main>
+<script nonce="@nonce@">
+const $ = selector => document.querySelector(selector);
+const language = $('select'), frame = $('iframe'), button = $('button'), message = $('output');
+let report;
+language.value = document.documentElement.lang;
+function words(en, ja) { return language.value === 'ja' ? ja : en; }
+function refresh() {
+  document.documentElement.lang = language.value;
+  $('h1').textContent = words('Scan a binary', 'ファイルを解析');
+  $('p').textContent = words('Check for packing and obfuscation on this device. Files stay in memory and are never executed.',
+    'この端末内でパックや難読化の兆候を調べます。ファイルはメモリ上で読み取り、実行しません。');
+  button.textContent = words('Scan file', '解析する');
+}
+refresh();
+language.onchange = refresh;
+$('form').onsubmit = async event => {
+  event.preventDefault();
+  const file = $('input').files[0];
+  frame.hidden = true;
+  if (!file.size || file.size > 33554432) {
+    message.textContent = words('Choose a file between 1 byte and 32 MiB.', '1 バイト〜32 MiB のファイルを選択してください。');
+    return;
+  }
+  message.textContent = words('Scanning…', '解析中…');
+  button.disabled = true;
+  try {
+    const response = await fetch('/scan',{method:'POST',body:file,headers:{
+      'X-Furoshiki':'@nonce@', 'X-Filename':encodeURIComponent(file.name), 'X-Language':language.value
+    }});
+    if (!response.ok) throw Error();
+    if (report) URL.revokeObjectURL(report);
+    report = URL.createObjectURL(await response.blob());
+    frame.src = report;
+    frame.hidden = false;
+    message.textContent = '';
+    frame.scrollIntoView({block:'start'});
+  } catch {
+    message.textContent = words('Scan failed. Check the file format and local server.', '解析できませんでした。形式とローカルサーバーを確認してください。');
+  } finally { button.disabled = false; }
+};
+</script>
+</html>
