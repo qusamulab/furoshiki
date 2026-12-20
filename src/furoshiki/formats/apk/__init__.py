@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from ..base import FormatResult
-from .parser import ApkInfo, NotAPKError, is_apk, parse
+from .model import ApkInfo
+from .parser import NotAPKError, is_apk, parse
 from .rules import APK_RULES
 
 

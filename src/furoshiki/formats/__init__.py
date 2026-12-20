@@ -7,6 +7,7 @@ from .pe import PE
 
 # Checked in order; the first format that matches wins.
 FORMATS: list[Format] = [PE, ELF, APK]
+FORMAT_NAMES = tuple(fmt.name for fmt in FORMATS)
 
 
 def detect(data: bytes) -> Format | None:
@@ -16,4 +17,4 @@ def detect(data: bytes) -> Format | None:
     return None
 
 
-__all__ = ["FORMATS", "Format", "FormatResult", "detect"]
+__all__ = ["FORMATS", "FORMAT_NAMES", "Format", "FormatResult", "detect"]

@@ -130,3 +130,19 @@ def test_stdio_round_trip():
             return await c.call_tool("scan_file", {"path": "elf/ninja.upx.elf"})
     r = payload(run(go()))
     assert r["format"] == "elf" and r["verdict"] == "packed"
+
+
+def test_directory_limit_counts_hidden_files_and_only_truncates_with_more(tmp_path):
+    (tmp_path / "a.txt").touch()
+    shutil.copy(PE_FIXTURES / "cli-64.exe", tmp_path / "b.exe")
+    server = create_server([tmp_path])
+    args = {"path": ".", "max_files": 2}
+    result = payload(run(call(server, "scan_directory", args)))
+    assert result["files_read"] == 2 and not result["truncated"]
+    assert result["reports"] == []
+    assert result["counts"] == {
+        "packed": 0, "suspicious": 0, "clean": 1, "error": 0, "unsupported": 1
+    }
+    shutil.copy(PE_FIXTURES / "cli-64.upx.exe", tmp_path / "c.exe")
+    limited = payload(run(call(server, "scan_directory", args)))
+    assert limited == {**result, "truncated": True}

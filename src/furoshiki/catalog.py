@@ -1,11 +1,10 @@
-"""Catalog of every rule: id -> format, points and what it checks.
-
-Used by the MCP server (list_rules / explain_rule) and kept in sync with
-the rule modules by tests/test_catalog.py."""
+"""Rule descriptions and default scores shared by detectors and output writers."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
+
+from .report import Finding
 
 
 @dataclass(frozen=True)
@@ -98,3 +97,10 @@ RULES: dict[str, RuleInfo] = {r.id: r for r in [
     RuleInfo("FR241", "apk", 10,
              "Duplicate ZIP entry names"),
 ]}
+
+
+def finding(rule_id: str, title: str, detail: str, *, packer: str | None = None,
+            points: int | None = None) -> Finding:
+    """Use the catalog weight unless the evidence calls for a reduced score."""
+    rule = RULES[rule_id]
+    return Finding(rule.id, title, rule.points if points is None else points, detail, packer)

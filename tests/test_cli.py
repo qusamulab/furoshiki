@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import json
 import shutil
+import weakref
 
 import pytest
 
+from furoshiki import analyze_file
 from furoshiki.cli import main
 
 from helpers import APK_FIXTURES, ELF_FIXTURES, PE_FIXTURES
@@ -148,3 +150,22 @@ def test_single_missing_file_has_no_summary(capsys):
     assert main(["nope.exe", "--no-color"]) == 1
     captured = capsys.readouterr()
     assert captured.out == "" and "nope.exe: not found" in captured.err
+
+
+@pytest.mark.parametrize("fmt", ["text", "json"])
+def test_streaming_output_releases_previous_reports(monkeypatch, capsys, fmt):
+    refs = []
+
+    def track(path):
+        # The loop can still hold the immediately preceding result.
+        if len(refs) >= 2:
+            assert refs[-2]() is None
+        report = analyze_file(path)
+        refs.append(weakref.ref(report))
+        return report
+
+    monkeypatch.setattr("furoshiki.scan.analyze_file", track)
+    assert main([str(PE_FIXTURES), "-f", fmt, "--only-flagged"]) == 0
+    assert capsys.readouterr().out
+    assert len(refs) > 1
+    assert all(ref() is None for ref in refs)

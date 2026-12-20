@@ -49,6 +49,14 @@ class Report:
         return d
 
 
+def score(findings: list[Finding]) -> int:
+    return min(100, sum(f.score for f in findings))
+
+
+def packer_names(findings: list[Finding]) -> list[str]:
+    return sorted({f.packer for f in findings if f.packer})
+
+
 def verdict_for(score: int) -> str:
     if score >= PACKED:
         return "packed"
