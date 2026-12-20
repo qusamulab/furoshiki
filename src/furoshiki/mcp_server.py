@@ -26,21 +26,24 @@ from . import __version__
 from .analyzer import analyze_file
 from .catalog import RULES
 from .errors import UnsupportedFormatError
+from .formats import FORMAT_NAMES
 from .output import yara
-from .report import Report
+from .report import PACKED, SUSPICIOUS, Report
+from .scan import BatchScan, directory_files
 
 MAX_FILES_LIMIT = 2000
 READ_ONLY = ToolAnnotations(read_only_hint=True, destructive_hint=False,
                             idempotent_hint=True, open_world_hint=False)
 
-INSTRUCTIONS = """\
+INSTRUCTIONS = f"""\
 furoshiki statically detects packers and obfuscators in Windows PE, Linux ELF
 and Android APK files. It only reads files and never executes them.
 
-Scores add up to 100: 0-29 clean, 30-59 suspicious, 60+ packed. Packing is
-common in malware but also used by legitimate software, so treat a high score
-as "needs a closer look", not as proof of malice. Use explain_rule to see
-what a finding means, and generate_yara to hunt for related samples.
+Scores add up to 100: 0-{SUSPICIOUS - 1} clean, {SUSPICIOUS}-{PACKED - 1} suspicious,
+{PACKED}+ packed. Packing is common in malware but also used by legitimate
+software, so treat a high score as "needs a closer look", not as proof of malice.
+Use explain_rule to see what a finding means, and generate_yara to hunt for
+related samples.
 """
 
 
@@ -100,30 +103,24 @@ def create_server(roots: list[Path] | None = None) -> MCPServer:
         if not root.is_dir():
             raise ToolError(f"{path}: not a directory")
         limit = max(1, min(max_files, MAX_FILES_LIMIT))
-        it = root.rglob("*") if recursive else root.iterdir()
-        counts = {"packed": 0, "suspicious": 0, "clean": 0, "error": 0, "unsupported": 0}
+        batch = BatchScan(only_flagged=only_flagged)
         reports: list[dict] = []
-        read = 0
         truncated = False
-        for p in sorted(x for x in it if x.is_file() and not x.is_symlink()):
-            if read >= limit:
+        for p in directory_files(root, recursive):
+            if batch.total == limit:
                 truncated = True
                 break
-            read += 1
-            try:
-                r = analyze_file(p)
-            except UnsupportedFormatError:
-                counts["unsupported"] += 1
+            report = batch.scan(p)
+            if report is None:
                 continue
-            except (OSError, ValueError) as e:
-                counts["error"] += 1
-                reports.append({"path": str(p), "error": str(e)})
-                continue
-            counts[r.verdict] += 1
-            if not only_flagged or r.verdict != "clean":
-                reports.append(report_dict(r, include_regions=False))
+            if report.verdict == "error":
+                reports.append({"path": report.path, "error": report.error})
+            else:
+                reports.append(report_dict(report, include_regions=False))
+        verdicts = ("packed", "suspicious", "clean", "error", "unsupported")
+        counts = {key: batch.counts[key] for key in verdicts}
         reports.sort(key=lambda d: -d.get("score", 0))
-        return {"directory": str(root), "files_read": read, "truncated": truncated,
+        return {"directory": str(root), "files_read": batch.total, "truncated": truncated,
                 "counts": counts, "reports": reports}
 
     @server.tool(annotations=READ_ONLY)
@@ -132,8 +129,8 @@ def create_server(roots: list[Path] | None = None) -> MCPServer:
 
         format: optional filter, one of "pe", "elf", "apk".
         """
-        if format not in (None, "pe", "elf", "apk"):
-            raise ToolError("format must be one of: pe, elf, apk")
+        if format is not None and format not in FORMAT_NAMES:
+            raise ToolError(f"format must be one of: {', '.join(FORMAT_NAMES)}")
         return {"rules": [asdict(r) for r in RULES.values() if format in (None, r.format)]}
 
     @server.tool(annotations=READ_ONLY)

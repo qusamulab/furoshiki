@@ -6,16 +6,17 @@ import shutil
 import sys
 import time
 from collections.abc import Iterator
+from contextlib import nullcontext
 from pathlib import Path
 from typing import TextIO
 
 from . import __version__
-from .analyzer import analyze_file
 from .catalog import RULES
-from .errors import UnsupportedFormatError
+from .formats import FORMAT_NAMES
 from .output import DOCUMENT, FORMATS, render_document, render_line
 from .output.text import Style, render_summary
 from .report import PACKED, SUSPICIOUS, Report
+from .scan import BatchScan, collect_files
 
 EXIT_OK, EXIT_ERROR, EXIT_FAIL_SCORE = 0, 1, 2
 
@@ -38,21 +39,6 @@ examples:
   furoshiki -r dist/ --fail-score 60    fail a CI job if anything looks packed
   furoshiki --explain FR002             what does a rule check?
 """
-
-
-def collect_files(paths: list[str], recursive: bool) -> tuple[list[Path], list[str]]:
-    files: list[Path] = []
-    missing: list[str] = []
-    for raw in paths:
-        p = Path(raw)
-        if p.is_dir():
-            it = p.rglob("*") if recursive else p.iterdir()
-            files.extend(sorted(x for x in it if x.is_file() and not x.is_symlink()))
-        elif p.is_file():
-            files.append(p)
-        else:
-            missing.append(raw)
-    return files, missing
 
 
 def iter_files(paths: list[str], recursive: bool) -> Iterator[Path]:
@@ -136,8 +122,8 @@ def make_style(color: bool, stream: TextIO) -> Style:
 
 def list_rules(style: Style) -> str:
     lines = []
-    for fmt, label in (("pe", "PE"), ("elf", "ELF"), ("apk", "APK")):
-        lines.append(style.bold(label))
+    for fmt in FORMAT_NAMES:
+        lines.append(style.bold(fmt.upper()))
         for r in RULES.values():
             if r.format == fmt:
                 lines.append(f"  {style.dim(r.id)}  +{r.points:<3} {r.check}")
@@ -173,69 +159,58 @@ def main(argv: list[str] | None = None) -> int:
     files, missing = collect_files(args.paths, args.recursive)
     for m in missing:
         print(f"furoshiki: {m}: not found", file=sys.stderr)
-    single_file = len(args.paths) == 1 and len(files) == 1 and not Path(args.paths[0]).is_dir()
+    output = open(args.output, "w", encoding="utf-8") if args.output else nullcontext(sys.stdout)
+    with output as out:
+        style = Style(color=args.color == "always") if args.output else out_style
+        batch = _run_scan(args, files, len(missing), out, style)
 
-    to_file = bool(args.output)
-    out = open(args.output, "w", encoding="utf-8") if to_file else sys.stdout
-    style = out_style if not to_file else Style(color=args.color == "always")
+    if args.output and not args.quiet:
+        analyzed = batch.total - batch.counts["unsupported"]
+        print(f"furoshiki: wrote {args.output} ({batch.shown} of {analyzed} files)",
+              file=sys.stderr)
+
+    if args.fail_score is not None and batch.max_score >= args.fail_score:
+        return EXIT_FAIL_SCORE
+    if missing or batch.counts["error"]:
+        return EXIT_ERROR
+    return EXIT_OK
+
+
+def _run_scan(args: argparse.Namespace, files: list[Path], missing: int,
+              out: TextIO, style: Style) -> BatchScan:
     text_mode = args.format == "text"
-    progress = Progress(len(files), enabled=not args.quiet and sys.stderr.isatty()
-                        and (to_file or not sys.stdout.isatty() or not text_mode
-                             or len(files) > 20))
-
+    document = args.format in DOCUMENT
+    show_progress = not args.quiet and sys.stderr.isatty() and (
+        bool(args.output) or not sys.stdout.isatty() or not text_mode or len(files) > 20
+    )
+    progress = Progress(len(files), enabled=show_progress)
+    batch = BatchScan(only_flagged=args.only_flagged)
+    reports: list[Report] = []
     started = time.monotonic()
-    worst, skipped, read_errors = 0, 0, 0
-    shown: list[Report] = []
-    seen: list[Report] = []
     try:
         for i, path in enumerate(files, 1):
             progress.update(i, path)
-            try:
-                report = analyze_file(path)
-            except UnsupportedFormatError:
-                skipped += 1
-                if single_file:
-                    progress.clear()
-                    print(f"furoshiki: {path}: unsupported format (expected PE, ELF or APK)",
-                          file=sys.stderr)
+            report = batch.scan(path)
+            if report is None:
                 continue
-            except (OSError, ValueError) as e:
-                read_errors += 1
-                report = Report(str(path), "unknown", "", 0, "error", [], [], error=str(e))
-
-            seen.append(report)
-            worst = max(worst, report.score)
-            if args.only_flagged and report.verdict == "clean":
-                continue
-            shown.append(report)
-            if args.format not in DOCUMENT:
+            if document:
+                reports.append(report)
+            else:
                 progress.clear()
-                if text_mode:
-                    print(render_line(report, "text", verbose=args.verbose, style=style),
-                          file=out)
-                else:
-                    print(render_line(report, args.format), file=out)
-                out.flush()
-        progress.clear()
-        if args.format in DOCUMENT:
-            out.write(render_document(shown, args.format))
-        if text_mode and not args.quiet and files and len(files) + len(missing) > 1:
-            print(render_summary(seen, skipped, len(missing), time.monotonic() - started,
-                                 style), file=out)
+                print(render_line(report, args.format, verbose=args.verbose, style=style),
+                      file=out, flush=True)
     finally:
         progress.clear()
-        if to_file:
-            out.close()
 
-    if to_file and not args.quiet:
-        print(f"furoshiki: wrote {args.output} ({len(shown)} of {len(seen)} files)",
+    single_file = len(args.paths) == 1 and len(files) == 1 and not Path(args.paths[0]).is_dir()
+    if single_file and batch.counts["unsupported"]:
+        print(f"furoshiki: {files[0]}: unsupported format (expected PE, ELF or APK)",
               file=sys.stderr)
-
-    if args.fail_score is not None and worst >= args.fail_score:
-        return EXIT_FAIL_SCORE
-    if missing or read_errors:
-        return EXIT_ERROR
-    return EXIT_OK
+    if document:
+        out.write(render_document(reports, args.format))
+    if text_mode and not args.quiet and files and len(files) + missing > 1:
+        print(render_summary(batch, missing, time.monotonic() - started, style), file=out)
+    return batch
 
 
 if __name__ == "__main__":

@@ -6,13 +6,9 @@ from pathlib import Path
 
 from .errors import UnsupportedFormatError
 from .formats import FormatResult, detect
-from .report import Finding, Report, verdict_for
+from .report import Report, packer_names, score, verdict_for
 
 MAX_FILE_SIZE = 256 * 1024 * 1024
-
-
-def score(findings: list[Finding]) -> int:
-    return min(100, sum(f.score for f in findings))
 
 
 def build_report(result: FormatResult, fmt: str, path: str = "<memory>") -> Report:
@@ -20,7 +16,7 @@ def build_report(result: FormatResult, fmt: str, path: str = "<memory>") -> Repo
     total = score(findings)
     return Report(path=path, format=fmt, sha256=result.sha256, score=total,
                   verdict=verdict_for(total),
-                  packers=sorted({f.packer for f in findings if f.packer}),
+                  packers=packer_names(findings),
                   findings=findings, regions=result.regions, details=result.details)
 
 

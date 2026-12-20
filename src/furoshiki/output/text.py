@@ -12,10 +12,11 @@ stays greppable.
 
 from __future__ import annotations
 
-from collections import Counter
 from dataclasses import dataclass
 
+from ..formats.base import HIGH_ENTROPY
 from ..report import Report
+from ..scan import BatchScan
 
 VERDICT_COLOR = {"packed": "31", "suspicious": "33", "clean": "32", "error": "35"}
 
@@ -109,17 +110,17 @@ def render(r: Report, color: bool = False, verbose: bool = False,
             lines.append(style.dim("   " + ("sections" if r.format == "pe" else "segments")))
         for g in r.regions:
             ent = f"{g.entropy:.2f}"
-            if g.entropy >= 7.2:
+            if g.entropy >= HIGH_ENTROPY:
                 ent = style.verdict(ent, "packed")
             lines.append(f"     {g.name or '<noname>':<10} {g.perms}  raw 0x{g.raw_size:<8x} "
                          f"virt 0x{g.virtual_size:<8x} entropy {ent}")
     return "\n".join(lines)
 
 
-def render_summary(reports: list[Report], skipped: int, missing: int, seconds: float,
-                   style: Style) -> str:
-    counts = Counter("error" if r.error else r.verdict for r in reports)
-    total = len(reports) + skipped
+def render_summary(batch: BatchScan, missing: int, seconds: float, style: Style) -> str:
+    counts = batch.counts
+    skipped = counts["unsupported"]
+    total = batch.total
     parts = [f"{total} file{'s' if total != 1 else ''} in {seconds:.1f}s"]
     for v in ("packed", "suspicious", "clean", "error"):
         if counts.get(v):
@@ -130,7 +131,7 @@ def render_summary(reports: list[Report], skipped: int, missing: int, seconds: f
         parts.append(style.verdict(f"{missing} not found", "error"))
     lines = [style.dim("─" * 60 if style.unicode else "-" * 60),
              f" {style.dot} ".join(parts)]
-    packers = Counter(p for r in reports for p in r.packers)
+    packers = batch.packers
     if packers:
         times = "×" if style.unicode else "x"
         lines.append("packers: " + ", ".join(f"{p} {times}{n}" for p, n in packers.most_common()))

@@ -71,6 +71,7 @@ def test_upx_like_binary_is_packed():
     assert r.packers == ["UPX"]
     assert {"FR001", "FR002", "FR003", "FR010", "FR021", "FR030", "FR031"} <= rule_ids(r)
     assert r.score == 100
+    assert next(f.score for f in r.findings if f.rule_id == "FR010") == 25
 
 
 def test_unknown_packer_detected_by_heuristics_only():
@@ -91,6 +92,7 @@ def test_compressed_rsrc_alone_is_not_flagged():
     ])
     r = analyze_bytes(pe)
     assert r.verdict == "clean", (r.score, r.findings)
+    assert next(f.score for f in r.findings if f.rule_id == "FR010") == 8
 
 
 def test_high_entropy_overlay():

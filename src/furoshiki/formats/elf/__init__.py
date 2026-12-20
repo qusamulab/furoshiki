@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from ..base import FormatResult
-from .parser import ELF_MAGIC, ElfInfo, NotELFError, parse
+from .model import ElfInfo
+from .parser import ELF_MAGIC, NotELFError, parse
 from .rules import ELF_RULES
 
 

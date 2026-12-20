@@ -14,12 +14,11 @@ import hashlib
 import io
 import zipfile
 import zlib
-from dataclasses import dataclass, field
-from pathlib import PurePosixPath
 
 from ...entropy import shannon
 from ...errors import UnsupportedFormatError
 from . import dex
+from .model import ApkEntry, ApkInfo
 
 ZIP_MAGIC = b"PK\x03\x04"
 MAX_ENTRIES = 20000
@@ -32,36 +31,6 @@ MANIFEST_READ = 4 * 1024 * 1024
 
 class NotAPKError(UnsupportedFormatError):
     pass
-
-
-@dataclass
-class ApkEntry:
-    name: str
-    size: int
-    compressed_size: int
-    encrypted_flag: bool
-    entropy: float = 0.0  # over the first SAMPLE_READ bytes
-    head: bytes = b""  # first 8 bytes, for magic checks
-
-    @property
-    def basename(self) -> str:
-        return PurePosixPath(self.name).name
-
-
-@dataclass
-class ApkInfo:
-    sha256: str
-    size: int
-    entries: list[ApkEntry]
-    dex: dict[str, dex.DexInfo]  # classes*.dex at the root
-    dex_data: dict[str, bytes] = field(default_factory=dict, repr=False)
-    native_libs: dict[str, bytes] = field(default_factory=dict, repr=False)
-    manifest: bytes = field(default=b"", repr=False)
-    duplicate_names: list[str] = field(default_factory=list)
-
-    @property
-    def assets(self) -> list[ApkEntry]:
-        return [e for e in self.entries if e.name.startswith("assets/")]
 
 
 def _read(zf: zipfile.ZipFile, info: zipfile.ZipInfo, limit: int) -> bytes:

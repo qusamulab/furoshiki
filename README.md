@@ -80,57 +80,6 @@ packers: UPX ×4
 Exit status: `0` scan finished, `1` a path was missing or a file could not be
 read, `2` `--fail-score` was reached (takes precedence over 1).
 
-## Output formats
-
-| `-f` | output | notes |
-|------|--------|-------|
-| `text` (default) | One block per file | `-v` adds details and the section / segment table |
-| `json` (`--json`) | JSON Lines, one `Report` per line | Streamed; see [JSON output](#json-output) |
-| `html` | A single self-contained page | Summary tiles that filter by verdict, an overview table linking to each file, findings with rule descriptions on hover, and entropy bars with the 7.2 threshold marked. Light / dark / print layouts. No JavaScript (filters are pure CSS), no external resources, and every value from the scanned files is HTML-escaped |
-| `sarif` | SARIF 2.1.0 | One result per finding. Level is `error` / `warning` / `note` for packed / suspicious / clean files. Results carry a stable `partialFingerprints` value, because binaries have no lines to hash |
-| `yara` | YARA rules for packed / suspicious files | See below |
-
-### YARA hunting rules
-
-`-f yara` writes one rule per flagged file. Each rule matches the exact file
-(sha256) **or** files that share its packer shape:
-
-- **PE:** entry-point bytes, plus either the same imphash or the same set of section names
-- **ELF:** entry-point bytes, plus the same number of program headers
-- **APK:** sha256 only (APK contents are compressed, so byte patterns don't help)
-
-Entry-point operands that change between builds (`call` / `jmp` targets,
-immediates, RIP-relative and displacement operands) are replaced with `??`.
-For example, a rule generated from one UPX-packed program also matches a
-different program packed with the same UPX version. Review hits before acting on them.
-
-### GitHub code scanning
-
-```yaml
-- run: uvx --from git+https://github.com/qusamulab/furoshiki furoshiki -r dist/ -f sarif -o furoshiki.sarif
-- uses: github/codeql-action/upload-sarif@v3
-  with:
-    sarif_file: furoshiki.sarif
-```
-
-Files that are not PE, ELF or APK are skipped silently when scanning directories.
-
-Example output:
-
-```
-PACKED     100/100  cli-64.upx.exe  [UPX]
-    +45  FR002 Entry point matches packer stub: UPX pattern: 53 56 57 55 48 8D 35
-    +40  FR001 Known packer section name: UPX section(s): UPX0, UPX1
-    +30  FR003 Packer marker in header: found b'UPX!'
-    +25  FR010 High-entropy section(s): entropy >= 7.2: UPX1=7.42
-    ...
-PACKED     100/100  ninja.upx.elf  [UPX]
-    +40  FR101 UPX marker: found in header, trailer
-    +25  FR110 High-entropy LOAD segment(s): entropy >= 7.2: LOAD0=7.37, LOAD1=7.88
-    +20  FR102 No section headers: section header table removed (packers, sstrip)
-    ...
-```
-
 With `-v`, the output also includes the sha256 and the section (PE) or LOAD
 segment (ELF) table. For PE it adds imphash, Rich header validity and whether
 the file is a .NET assembly. For ELF it adds the machine, bitness, interpreter
@@ -207,10 +156,11 @@ file ─► formats.detect() ─┬─ PE  ─► parser ─► PEInfo  ─► r
 
 ```
 src/furoshiki/
-├── cli.py            # file / directory scanning, --format / --output, CI exit code
+├── cli.py            # arguments, progress, output selection and CI exit codes
+├── scan.py           # file discovery, batch analysis, filtering and counts
 ├── analyzer.py       # detect format, run it, score findings into a Report
-├── report.py         # Finding, Region, Report, verdict thresholds
-├── catalog.py        # every rule id with format, points and description
+├── report.py         # Finding, Region, Report, scoring and verdict thresholds
+├── catalog.py        # rule descriptions and default points used by all detectors
 ├── mcp_server.py     # MCP server (furoshiki-mcp)
 ├── entropy.py        # Shannon entropy
 ├── errors.py         # UnsupportedFormatError
@@ -218,20 +168,29 @@ src/furoshiki/
 └── formats/
     ├── base.py       # Format protocol, FormatResult, shared thresholds
     ├── pe/           # parser (pefile), model, rules, signatures, rich (Rich header)
-    ├── elf/          # dependency-free parser (32/64-bit, LE/BE), rules
-    └── apk/          # ZIP parser (size-capped), dex (header + checksum), rules, signatures
+    ├── elf/          # dependency-free parser (32/64-bit, LE/BE), model, rules
+    └── apk/          # ZIP parser (size-capped), model, dex, rules, signatures
 ```
 
 Each format package exposes one object with `matches(data)` and
 `analyze(data)`. Rules are pure functions `Info -> list[Finding]`, so every
 heuristic can be unit-tested on a hand-built model without real binaries.
 
+Detectors use `catalog.finding()` to apply the same default points shown by
+`--list-rules`. A rule can reduce its score for weaker evidence, such as
+high entropy confined to a PE resource section.
+
+The CLI and MCP directory tool share `BatchScan`. It counts files before
+applying the clean-file filter. Text and JSON output stream each report
+immediately. HTML, SARIF and YARA collect the visible reports first.
+
 ### Adding a format
 
-1. Create `formats/<name>/` with a parser, rules and an object that has
+1. Create `formats/<name>/` with a parser, model, rules and an object that has
    `name`, `matches()` and `analyze()` (see `formats/elf/__init__.py`).
 2. Add it to `FORMATS` in `formats/__init__.py`.
-3. Add fixtures under `tests/fixtures/<name>/` and a builder under `tests/builders/`.
+3. Register the rules in `catalog.py` and document them in the tables below.
+4. Add fixtures under `tests/fixtures/<name>/` and a builder under `tests/builders/`.
 
 ### JSON output
 
