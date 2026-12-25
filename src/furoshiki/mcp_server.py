@@ -29,7 +29,7 @@ from .config import Settings, load_config
 from .errors import UnsupportedFormatError
 from .formats import FORMAT_NAMES
 from .output import yara
-from .report import Report
+from .report import STATUSES, Report
 from .scan import BatchScan, ScanOptions, directory_files, scan_paths
 
 MAX_FILES_LIMIT = 2000
@@ -47,6 +47,43 @@ software, so treat a high score as "needs a closer look", not as proof of malice
 Use explain_rule to see what a finding means, and generate_yara to hunt for
 related samples.
 """
+
+
+def _summary(report: Report) -> dict:
+    """A directory result: the full report without its region table."""
+    if report.error:
+        return {"path": report.path, "error": report.error}
+    d = report.to_dict()
+    del d["regions"]
+    return d
+
+
+def _scan_tree(
+    root: Path, recursive: bool, only_flagged: bool, limit: int, settings: Settings
+) -> dict:
+    """Scan until ``limit`` input files are read or ``limit`` results are counted."""
+    # Look one file past the limit to learn whether anything was left out.
+    files = list(islice(directory_files(root, recursive, settings.exclude), limit + 1))
+    truncated = len(files) > limit
+    options = ScanOptions(settings.policy, archives=settings.archives, exclude=settings.exclude)
+    batch = BatchScan(only_flagged=only_flagged)
+    reports: list[Report] = []
+    read = 0
+    for group in scan_paths(files[:limit], options, settings.jobs):
+        read += 1
+        room = limit - batch.total
+        reports += [r for r in map(batch.record, group[:room]) if r]
+        truncated |= len(group) > room
+        if batch.total >= limit:
+            truncated |= read < len(files)
+            break
+    reports.sort(key=lambda r: -r.score)
+    return {
+        "files_read": read,
+        "truncated": truncated,
+        "counts": {status: batch.counts[status] for status in (*STATUSES, "unsupported")},
+        "reports": [_summary(r) for r in reports],
+    }
 
 
 def create_server(roots: list[Path] | None = None, settings: Settings | None = None) -> MCPServer:
@@ -75,12 +112,6 @@ def create_server(roots: list[Path] | None = None, settings: Settings | None = N
             raise ToolError(f"{path}: not found")
         return p
 
-    def report_dict(r: Report, include_regions: bool = True) -> dict:
-        d = r.to_dict()
-        if not include_regions:
-            d.pop("regions", None)
-        return d
-
     def scan_one(p: Path, entropy_map: bool | None = None) -> Report:
         try:
             active = policy if entropy_map is None else replace(policy, entropy_map=entropy_map)
@@ -102,7 +133,7 @@ def create_server(roots: list[Path] | None = None, settings: Settings | None = N
         p = resolve(path)
         if not p.is_file():
             raise ToolError(f"{path}: not a file")
-        return report_dict(scan_one(p, entropy_map))
+        return scan_one(p, entropy_map).to_dict()
 
     @server.tool(annotations=READ_ONLY)
     def scan_directory(
@@ -118,40 +149,8 @@ def create_server(roots: list[Path] | None = None, settings: Settings | None = N
         if not root.is_dir():
             raise ToolError(f"{path}: not a directory")
         limit = max(1, min(max_files, MAX_FILES_LIMIT))
-        batch = BatchScan(only_flagged=only_flagged)
-        reports: list[dict] = []
         recurse = settings.recursive if recursive is None else recursive
-        candidates = directory_files(root, recurse, settings.exclude)
-        files = list(islice(candidates, limit + 1))
-        truncated = len(files) > limit
-        options = ScanOptions(policy, archives=settings.archives, exclude=settings.exclude)
-        read = 0
-        for group in scan_paths(files[:limit], options, settings.jobs):
-            read += 1
-            for item in group or [None]:
-                if batch.total >= limit:
-                    truncated = True
-                    break
-                report = batch.record(item)
-                if report is None:
-                    continue
-                if report.verdict == "error":
-                    reports.append({"path": report.path, "error": report.error})
-                else:
-                    reports.append(report_dict(report, include_regions=False))
-            if batch.total >= limit:
-                truncated |= read < len(files)
-                break
-        verdicts = ("packed", "suspicious", "clean", "error", "unsupported")
-        counts = {key: batch.counts[key] for key in verdicts}
-        reports.sort(key=lambda d: -d.get("score", 0))
-        return {
-            "directory": str(root),
-            "files_read": read,
-            "truncated": truncated,
-            "counts": counts,
-            "reports": reports,
-        }
+        return {"directory": str(root), **_scan_tree(root, recurse, only_flagged, limit, settings)}
 
     @server.tool(annotations=READ_ONLY)
     def list_rules(format: str | None = None) -> dict:

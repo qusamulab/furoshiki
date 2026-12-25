@@ -53,7 +53,6 @@ class PEInfo:
     overlay_size: int = 0
     overlay_entropy: float = 0.0
     tls_callbacks: int = 0
-    file_entropy: float = 0.0
     imphash: str = ""
     rich: RichHeader | None = None
     is_dotnet: bool = False

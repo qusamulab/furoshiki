@@ -6,6 +6,8 @@ from dataclasses import asdict, dataclass, field
 
 SUSPICIOUS = 30
 PACKED = 60
+VERDICTS = ("packed", "suspicious", "clean")  # most severe first
+STATUSES = (*VERDICTS, "error")  # every value Report.verdict can hold
 
 
 @dataclass

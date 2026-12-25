@@ -52,13 +52,10 @@ def parse(data: bytes) -> ElfInfo:
     is64 = ei_class == 2
     end = "<" if ei_data == 1 else ">"
 
+    header_layout = end + ("HHIQQQIHHHHHH" if is64 else "HHIIIIIHHHHHH")
     try:
-        if is64:
-            (e_type, e_machine, _, e_entry, e_phoff, e_shoff, _, _, e_phentsize,
-             e_phnum, e_shentsize, e_shnum, _) = struct.unpack_from(end + "HHIQQQIHHHHHH", data, 16)
-        else:
-            (e_type, e_machine, _, e_entry, e_phoff, e_shoff, _, _, e_phentsize,
-             e_phnum, e_shentsize, e_shnum, _) = struct.unpack_from(end + "HHIIIIIHHHHHH", data, 16)
+        (e_type, e_machine, _, e_entry, e_phoff, e_shoff, _, _, e_phentsize,
+         e_phnum, e_shentsize, e_shnum, _) = struct.unpack_from(header_layout, data, 16)
     except struct.error as e:
         raise NotELFError(str(e)) from e
 
@@ -104,6 +101,5 @@ def parse(data: bytes) -> ElfInfo:
         header_bytes=data[:HEADER_READ],
         tail_bytes=data[-0x40:],
         ep_bytes=ep_bytes,
-        file_entropy=shannon(data),
         data=data,
     )

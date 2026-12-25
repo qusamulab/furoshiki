@@ -3,12 +3,10 @@
 from __future__ import annotations
 
 from ...report import Region, perms
-from ..base import FormatResult
+from ..base import ENTRY_BYTES, FormatResult
 from .model import PEInfo
 from .parser import NotPEError, parse
 from .rules import RULES
-
-ENTRY_BYTES = 16  # exported for YARA rule generation
 
 
 class _PE:

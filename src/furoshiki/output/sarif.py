@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
+from urllib.parse import quote
 
 from .. import __version__
+from ..config import DEFAULT_POLICY, Policy
 from ..report import Report
 
 SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
@@ -15,11 +18,16 @@ LEVELS = {"packed": "error", "suspicious": "warning", "clean": "note"}
 
 def _uri(path: str) -> str:
     p = Path(path)
-    return p.as_posix() if not p.is_absolute() else p.as_uri()
+    if p.is_absolute():
+        return p.as_uri()
+    # Keep "!" readable: it separates an archive from its member.
+    return quote(os.fsencode(p.as_posix()), safe="/!")
 
 
-def render(reports: list[Report]) -> str:
+def render(reports: list[Report], *, policy: Policy = DEFAULT_POLICY) -> str:
+    catalog = policy.catalog
     rules: dict[str, dict] = {}
+    positions: dict[str, int] = {}  # rule id -> index in the driver's rule list
     results = []
     for r in reports:
         if r.error:
@@ -27,16 +35,19 @@ def render(reports: list[Report]) -> str:
         level = LEVELS[r.verdict]
         for f in r.findings:
             if f.rule_id not in rules:
+                positions[f.rule_id] = len(rules)
+                info = catalog.get(f.rule_id)
                 rules[f.rule_id] = {
                     "id": f.rule_id,
                     "name": f.title.title().replace(" ", "").replace("/", ""),
                     "shortDescription": {"text": f.title},
                     "helpUri": f"{INFO_URI}#rules",
-                    "properties": {"points": f.score},
+                    # A finding can score less than its rule, so prefer the catalog.
+                    "properties": {"points": info.points if info else f.score},
                 }
             results.append({
                 "ruleId": f.rule_id,
-                "ruleIndex": list(rules).index(f.rule_id),
+                "ruleIndex": positions[f.rule_id],
                 "level": level,
                 "message": {"text": f"{f.title}: {f.detail} (+{f.score}; file score "
                                     f"{r.score}/100, {r.verdict})"},

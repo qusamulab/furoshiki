@@ -104,19 +104,23 @@ def scan_data(data: bytes, name: str, options: ScanOptions) -> list[Report]:
     return reports
 
 
-def _scan_path(path: Path, options: ScanOptions) -> list[Report]:
+def _scan_path(path: Path, options: ScanOptions) -> list[Report | None]:
+    """Return at least one item; None marks an input with nothing to analyze."""
     try:
         if options.archives:
-            return scan_data(read_file(path), str(path), options)
+            return scan_data(read_file(path), str(path), options) or [None]
         return [analyze_file(path, policy=options.policy, cache_dir=options.cache_dir)]
     except UnsupportedFormatError:
-        return []
+        return [None]
     except (OSError, ValueError) as exc:
         return [_error(str(path), exc)]
 
 
-def scan_paths(files: list[Path], options: ScanOptions, jobs: int) -> Iterator[list[Report]]:
-    """Preserve input order with at most one pending result per worker."""
+def scan_paths(files: list[Path], options: ScanOptions, jobs: int) -> Iterator[list[Report | None]]:
+    """Yield one group per input, in order, with at most one pending result per worker.
+
+    Pass every item of a group to :meth:`BatchScan.record`, including None.
+    """
     if jobs <= 1 or len(files) <= 1:
         for path in files:
             yield _scan_path(path, options)
@@ -147,8 +151,8 @@ class BatchScan:
         return self.counts.total()
 
     def scan(self, path: Path) -> Report | None:
-        reports = _scan_path(path, ScanOptions())
-        return self.record(reports[0] if reports else None)
+        [report] = _scan_path(path, ScanOptions())
+        return self.record(report)
 
     def record(self, report: Report | None) -> Report | None:
         if report is None:

@@ -6,26 +6,30 @@ import json
 from collections import Counter
 from pathlib import Path
 
-from .report import Report
+from .report import STATUSES, Report
+
+
+def _valid(row: object) -> bool:
+    return (
+        isinstance(row, dict)
+        and isinstance(row.get("path"), str)
+        and type(row.get("score")) is int
+        and 0 <= row["score"] <= 100
+        and row.get("verdict") in STATUSES
+        and isinstance(row.get("sha256"), str)
+    )
 
 
 class Baseline:
     def __init__(self, path: Path):
-        self.previous = {}
+        self.previous: dict[str, tuple[int, str, str]] = {}  # path -> score, verdict, sha256
         self.counts: Counter[str] = Counter()
         with path.open(encoding="utf-8") as stream:
             for n, line in enumerate(stream, 1):
                 if not line.strip():
                     continue
                 row = json.loads(line)
-                if (
-                    not isinstance(row, dict)
-                    or not isinstance(row.get("path"), str)
-                    or type(row.get("score")) is not int
-                    or not 0 <= row["score"] <= 100
-                    or row.get("verdict") not in ("clean", "suspicious", "packed", "error")
-                    or not isinstance(row.get("sha256"), str)
-                ):
+                if not _valid(row):
                     raise ValueError(f"{path}:{n}: expected a JSON Lines report")
                 if row["verdict"] != "error":
                     self.previous[row["path"]] = (row["score"], row["verdict"], row["sha256"])

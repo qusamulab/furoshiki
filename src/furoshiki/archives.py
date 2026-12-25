@@ -11,6 +11,8 @@ import zlib
 from collections.abc import Iterator
 from pathlib import PurePosixPath
 
+ZIP_MAGIC = b"PK"
+GZIP_MAGIC = b"\x1f\x8b"
 MAX_MEMBERS = 512
 MAX_MEMBER = 32 * 1024 * 1024
 MAX_TOTAL = 128 * 1024 * 1024
@@ -39,40 +41,54 @@ def _check(index: int, size: int, remaining: int) -> int:
     return remaining - size
 
 
-def members(data: bytes) -> Iterator[tuple[str, bytes]]:
+def _zip_members(data: bytes) -> Iterator[tuple[str, bytes]]:
     seen: set[str] = set()
     left = MAX_TOTAL
+    if data.count(b"PK\x01\x02") > MAX_MEMBERS:
+        raise ValueError("archive member count limit exceeded")
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        if len(archive.filelist) > MAX_MEMBERS:
+            raise ValueError("archive member count limit exceeded")
+        for i, info in enumerate(archive.filelist):
+            if info.is_dir() or stat.S_ISLNK(info.external_attr >> 16):
+                continue
+            left = _check(i, info.file_size, left)
+            name = _label(info.filename, seen)
+            if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+                raise ValueError("unsupported ZIP compression")
+            yield name, archive.read(info)
+
+
+def _gunzip(data: bytes) -> bytes:
+    with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream:
+        expanded = stream.read(MAX_TOTAL + 1)
+    if len(expanded) > MAX_TOTAL:
+        raise ValueError("expanded TAR size limit exceeded")
+    return expanded
+
+
+def _tar_members(data: bytes) -> Iterator[tuple[str, bytes]]:
+    seen: set[str] = set()
+    left = MAX_TOTAL
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as archive:
+        for i, entry in enumerate(archive):
+            left = _check(i, entry.size, left)
+            if not entry.isfile() or entry.sparse is not None:
+                continue
+            name = _label(entry.name, seen)
+            stream = archive.extractfile(entry)
+            if stream is not None:
+                with stream:
+                    yield name, stream.read(entry.size)
+
+
+def members(data: bytes) -> Iterator[tuple[str, bytes]]:
+    """Yield (label, content) pairs. Raise ValueError for bad or oversized archives."""
     try:
-        if data.startswith(b"PK"):
-            if data.count(b"PK\x01\x02") > MAX_MEMBERS:
-                raise ValueError("archive member count limit exceeded")
-            with zipfile.ZipFile(io.BytesIO(data)) as archive:
-                if len(archive.filelist) > MAX_MEMBERS:
-                    raise ValueError("archive member count limit exceeded")
-                for i, info in enumerate(archive.filelist):
-                    if info.is_dir() or stat.S_ISLNK(info.external_attr >> 16):
-                        continue
-                    left = _check(i, info.file_size, left)
-                    name = _label(info.filename, seen)
-                    if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
-                        raise ValueError("unsupported ZIP compression")
-                    yield name, archive.read(info)
-            return
-        if data.startswith(b"\x1f\x8b"):
-            with gzip.GzipFile(fileobj=io.BytesIO(data)) as gz:
-                data = gz.read(MAX_TOTAL + 1)
-            if len(data) > MAX_TOTAL:
-                raise ValueError("expanded TAR size limit exceeded")
-        with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as tar:
-            for i, entry in enumerate(tar):
-                left = _check(i, entry.size, left)
-                if not entry.isfile() or entry.sparse is not None:
-                    continue
-                name = _label(entry.name, seen)
-                stream = tar.extractfile(entry)
-                if stream is not None:
-                    with stream:
-                        yield name, stream.read(entry.size)
+        if data.startswith(ZIP_MAGIC):
+            yield from _zip_members(data)
+        else:
+            yield from _tar_members(_gunzip(data) if data.startswith(GZIP_MAGIC) else data)
     except (
         zipfile.BadZipFile,
         tarfile.TarError,
@@ -87,7 +103,7 @@ def members(data: bytes) -> Iterator[tuple[str, bytes]]:
 
 def is_archive(data: bytes, name: str) -> bool:
     return (
-        data.startswith((b"PK", b"\x1f\x8b"))
+        data.startswith((ZIP_MAGIC, GZIP_MAGIC))
         or data[257:262] == b"ustar"
         or name.lower().endswith((".tar", ".tar.gz", ".tgz", ".zip"))
     )

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ..base import FormatResult
+from ..base import ENTRY_BYTES, FormatResult
 from .model import ElfInfo
 from .parser import ELF_MAGIC, NotELFError, parse
 from .rules import ELF_RULES
@@ -22,7 +22,7 @@ class _ELF:
             details={"machine": info.machine, "bits": 64 if info.is_64bit else 32,
                      "interp": info.interp, "program_headers": len(info.segments),
                      "section_headers": info.shnum,
-                     "entry_bytes": info.ep_bytes[:16].hex() or None},
+                     "entry_bytes": info.ep_bytes[:ENTRY_BYTES].hex() or None},
         )
 
     def analyze(self, data: bytes) -> FormatResult:

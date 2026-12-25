@@ -21,6 +21,7 @@ from . import dex
 from .model import ApkEntry, ApkInfo
 
 ZIP_MAGIC = b"PK\x03\x04"
+MANIFEST = "AndroidManifest.xml"
 MAX_ENTRIES = 20000
 MAX_TOTAL_READ = 256 * 1024 * 1024
 MAX_DEX_READ = 64 * 1024 * 1024
@@ -52,7 +53,7 @@ def is_apk(data: bytes) -> bool:
         return False
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
-            return any(n == "AndroidManifest.xml" for n in zf.namelist())
+            return MANIFEST in zf.namelist()
     except (zipfile.BadZipFile, ValueError, OSError, NotImplementedError):
         return False
 
@@ -66,8 +67,8 @@ def parse(data: bytes) -> ApkInfo:
     with zf:
         infos = zf.infolist()[:MAX_ENTRIES]
         names = [i.filename for i in infos]
-        if "AndroidManifest.xml" not in names:
-            raise NotAPKError("no AndroidManifest.xml")
+        if MANIFEST not in names:
+            raise NotAPKError(f"no {MANIFEST}")
 
         seen: set[str] = set()
         dups: list[str] = []
@@ -86,14 +87,17 @@ def parse(data: bytes) -> ApkInfo:
             if info.is_dir():
                 continue
             encrypted = bool(info.flag_bits & 0x1)
-            is_root_dex = "/" not in name and name.startswith("classes") and name.endswith(".dex")
-            is_lib = name.startswith("lib/") and name.endswith(".so")
+            is_dex = "/" not in name and name.startswith("classes") and name.endswith(".dex")
+            is_lib = (
+                name.startswith("lib/") and name.endswith(".so") and len(libs) < MAX_LIBS
+            )
+            is_manifest = name == MANIFEST
 
-            if is_root_dex:
+            if is_dex:
                 limit = MAX_DEX_READ
-            elif is_lib and len(libs) < MAX_LIBS:
+            elif is_lib:
                 limit = MAX_LIB_READ
-            elif name == "AndroidManifest.xml":
+            elif is_manifest:
                 limit = MANIFEST_READ
             else:
                 limit = SAMPLE_READ
@@ -102,12 +106,13 @@ def parse(data: bytes) -> ApkInfo:
                 raise NotAPKError("APK read budget exceeded")
             body = _read(zf, info, limit)
             remaining -= requested
-            if is_root_dex:
+
+            if is_dex:
                 dex_infos[name] = dex.parse(body)
                 dex_data[name] = body
-            elif is_lib and len(libs) < MAX_LIBS:
+            elif is_lib:
                 libs[name] = body
-            elif name == "AndroidManifest.xml":
+            elif is_manifest:
                 manifest = body
 
             entries.append(ApkEntry(

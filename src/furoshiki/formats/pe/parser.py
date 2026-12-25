@@ -105,7 +105,6 @@ def parse(data: bytes) -> PEInfo:
         overlay_size=len(overlay),
         overlay_entropy=shannon(overlay),
         tls_callbacks=tls_callbacks,
-        file_entropy=shannon(data),
         imphash=imphash,
         rich=rich.parse(data),
         is_dotnet=is_dotnet,

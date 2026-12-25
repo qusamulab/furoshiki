@@ -169,3 +169,18 @@ def test_streaming_output_releases_previous_reports(monkeypatch, capsys, fmt):
     assert capsys.readouterr().out
     assert len(refs) > 1
     assert all(ref() is None for ref in refs)
+
+
+def test_options_between_paths(capsys):
+    paths = [str(PE_FIXTURES / "cli-64.exe"), str(PE_FIXTURES / "cli-32.exe")]
+    assert main([paths[0], "--json", paths[1], "-q"]) == 0
+    assert [r["path"] for r in records(capsys)] == paths
+
+
+@pytest.mark.parametrize("before", [[], ["--json"], ["plain.exe", "--json"]])
+def test_double_dash_ends_options(samples, monkeypatch, capsys, before):
+    monkeypatch.chdir(samples)
+    shutil.copy("plain.exe", "-v")
+    assert main([*before, "--", "-v"]) == 0
+    out = capsys.readouterr().out
+    assert "-v" in out and "sha256 " not in out  # scanned as a file, not read as --verbose
