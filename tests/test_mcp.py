@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import sys
+import zipfile
 
 import pytest
 
@@ -15,6 +16,7 @@ pytest.importorskip("mcp")
 from mcp import Client, StdioServerParameters  # noqa: E402
 
 from furoshiki.catalog import RULES  # noqa: E402
+from furoshiki.config import Settings  # noqa: E402
 from furoshiki.mcp_server import create_server  # noqa: E402
 
 from helpers import FIXTURES, PE_FIXTURES  # noqa: E402
@@ -48,6 +50,7 @@ def test_lists_all_tools_as_read_only(server):
     assert {t.name for t in tools} == {
         "scan_file",
         "scan_directory",
+        "compare_scans",
         "list_rules",
         "explain_rule",
         "generate_yara",
@@ -177,3 +180,61 @@ def test_mcp_config_and_entropy(tmp_path):
     assert info["points"] == 7
     directory = payload(run(call(configured, "scan_directory", {"path": "."})))
     assert directory["counts"]["suspicious"] == 2 and directory["files_read"] == 2
+
+
+def test_scan_file_reads_archive_members(tmp_path):
+    archive = tmp_path / "build.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.write(PE_FIXTURES / "cli-64.exe", "a/plain.exe")
+        z.write(PE_FIXTURES / "cli-64.upx.exe", "a/packed.exe")
+        z.writestr("notes.txt", "hello")
+    shutil.copy(PE_FIXTURES / "cli-64.exe", tmp_path / "plain.exe")
+    (tmp_path / "broken.zip").write_bytes(b"PKbroken")
+    server = create_server([tmp_path])
+    assert run(call(server, "scan_file", {"path": "build.zip"})).is_error
+    r = payload(run(call(server, "scan_file", {"path": "build.zip", "archives": True})))
+    assert r["counts"] == {"packed": 1, "suspicious": 0, "clean": 1, "error": 0}
+    assert [d["path"].split("!/")[1] for d in r["reports"]] == ["a/packed.exe", "a/plain.exe"]
+    single = payload(run(call(server, "scan_file", {"path": "plain.exe", "archives": True})))
+    assert single["verdict"] == "clean" and "regions" in single
+    assert run(call(server, "scan_file", {"path": "broken.zip", "archives": True})).is_error
+    apk = create_server([FIXTURES], Settings(archives=True))
+    assert payload(run(call(apk, "scan_file", {"path": "apk/shorty.apk"})))["format"] == "apk"
+
+
+@pytest.fixture
+def builds(tmp_path):
+    old, new = tmp_path / "old", tmp_path / "new"
+    plain, packed = PE_FIXTURES / "cli-64.exe", PE_FIXTURES / "cli-64.upx.exe"
+    for root, files in (
+        (old, {"same": plain, "worse": plain, "better": packed, "gone": packed}),
+        (new, {"same": plain, "worse": packed, "better": plain, "added": plain}),
+    ):
+        (root / "bin").mkdir(parents=True)
+        for name, source in files.items():
+            shutil.copy(source, root / "bin" / name)
+    return create_server([tmp_path])
+
+
+def test_compare_directories(builds):
+    r = payload(run(call(builds, "compare_scans", {"before": "old", "after": "new"})))
+    assert r["counts"] == {"new": 1, "removed": 1, "resolved": 1, "changed": 1, "unchanged": 1}
+    assert not r["truncated"]
+    changes = {c["path"]: c for c in r["changes"]}
+    assert r["changes"][0]["path"] == "bin/worse"
+    assert changes["bin/worse"]["delta"] == 100 and "FR002" in changes["bin/worse"]["added_rules"]
+    assert changes["bin/worse"]["after"]["packers"] == ["UPX"]
+    assert changes["bin/better"]["status"] == "resolved"
+    assert changes["bin/gone"]["after"] is None and changes["bin/added"]["before"] is None
+    limited = payload(
+        run(call(builds, "compare_scans", {"before": "old", "after": "new", "max_files": 1}))
+    )
+    assert limited["truncated"]
+
+
+def test_compare_files_and_errors(builds):
+    args = {"before": "old/bin/worse", "after": "new/bin/worse"}
+    r = payload(run(call(builds, "compare_scans", args)))
+    assert [c["status"] for c in r["changes"]] == ["changed"]
+    for before, after in (("old", "new/bin/same"), ("old", "/etc"), ("old", "missing")):
+        assert run(call(builds, "compare_scans", {"before": before, "after": after})).is_error

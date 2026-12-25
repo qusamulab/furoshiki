@@ -15,7 +15,8 @@ Safety:
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict, replace
+from collections import Counter
+from dataclasses import asdict, dataclass, replace
 from itertools import islice
 from pathlib import Path
 
@@ -24,13 +25,15 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 
 from . import __version__
-from .analyzer import analyze_file
-from .config import Settings, load_config
+from . import archives as archive_reader
+from .analyzer import analyze_file, read_file
+from .baseline import compare_reports
+from .config import Policy, Settings, load_config
 from .errors import UnsupportedFormatError
-from .formats import FORMAT_NAMES
+from .formats import FORMAT_NAMES, detect
 from .output import yara
 from .report import STATUSES, Report
-from .scan import BatchScan, ScanOptions, directory_files, scan_paths
+from .scan import BatchScan, ScanOptions, directory_files, scan_data, scan_paths
 
 MAX_FILES_LIMIT = 2000
 READ_ONLY = ToolAnnotations(
@@ -44,8 +47,8 @@ and APK files. It only reads files and never executes them.
 Scores add up to 100: 0-{last_clean} clean, {suspicious}-{last_suspicious} suspicious,
 {packed}+ packed. Packing is common in malware but also used by legitimate
 software, so treat a high score as "needs a closer look", not as proof of malice.
-Use explain_rule to see what a finding means, and generate_yara to hunt for
-related samples.
+Use explain_rule to see what a finding means, compare_scans to see what changed
+between two builds, and generate_yara to hunt for related samples.
 """
 
 
@@ -58,9 +61,21 @@ def _summary(report: Report) -> dict:
     return d
 
 
+@dataclass
+class _Tree:
+    batch: BatchScan
+    reports: list[Report]
+    read: int
+    truncated: bool
+
+    @property
+    def counts(self) -> dict[str, int]:
+        return {status: self.batch.counts[status] for status in (*STATUSES, "unsupported")}
+
+
 def _scan_tree(
     root: Path, recursive: bool, only_flagged: bool, limit: int, settings: Settings
-) -> dict:
+) -> _Tree:
     """Scan until ``limit`` input files are read or ``limit`` results are counted."""
     # Look one file past the limit to learn whether anything was left out.
     files = list(islice(directory_files(root, recursive, settings.exclude), limit + 1))
@@ -77,14 +92,16 @@ def _scan_tree(
         if batch.total >= limit:
             truncated |= read < len(files)
             break
-    reports.sort(key=lambda r: -r.score)
-    return {
-        "files_read": read,
-        "truncated": truncated,
-        "counts": {status: batch.counts[status] for status in (*STATUSES, "unsupported")},
-        "allowed": batch.allowed,
-        "reports": [_summary(r) for r in reports],
-    }
+    return _Tree(batch, reports, read, truncated)
+
+
+def _relative(label: str, root: Path) -> str:
+    """Path below ``root``, keeping any ``!/member`` suffix."""
+    return label.removeprefix(str(root)).lstrip("/\\")
+
+
+def _ranked(reports: list[Report]) -> list[dict]:
+    return [_summary(r) for r in sorted(reports, key=lambda r: -r.score)]
 
 
 def create_server(roots: list[Path] | None = None, settings: Settings | None = None) -> MCPServer:
@@ -113,17 +130,36 @@ def create_server(roots: list[Path] | None = None, settings: Settings | None = N
             raise ToolError(f"{path}: not found")
         return p
 
+    def active_policy(entropy_map: bool | None) -> Policy:
+        return policy if entropy_map is None else replace(policy, entropy_map=entropy_map)
+
+    def scan_members(p: Path, entropy_map: bool | None) -> dict | None:
+        """Reports for an archive, or None if the file should be analyzed as a whole."""
+        options = ScanOptions(active_policy(entropy_map), archives=True, exclude=settings.exclude)
+        try:
+            data = read_file(p)
+            if detect(data) or not archive_reader.is_archive(data, p.name):
+                return None
+            reports = scan_data(data, str(p), options)
+        except (OSError, ValueError) as e:
+            raise ToolError(f"{p}: {e}") from e
+        counts = Counter(r.verdict for r in reports)
+        return {
+            "archive": str(p),
+            "counts": {status: counts[status] for status in STATUSES},
+            "reports": _ranked(reports),
+        }
+
     def scan_one(p: Path, entropy_map: bool | None = None) -> Report:
         try:
-            active = policy if entropy_map is None else replace(policy, entropy_map=entropy_map)
-            return analyze_file(p, policy=active)
+            return analyze_file(p, policy=active_policy(entropy_map))
         except UnsupportedFormatError as e:
             raise ToolError(f"{p}: unsupported format (expected PE, ELF, Mach-O or APK)") from e
         except (OSError, ValueError) as e:
             raise ToolError(f"{p}: {e}") from e
 
     @server.tool(annotations=READ_ONLY)
-    def scan_file(path: str, entropy_map: bool | None = None) -> dict:
+    def scan_file(path: str, entropy_map: bool | None = None, archives: bool | None = None) -> dict:
         """Scan one PE, ELF, Mach-O or APK file for packers / obfuscation.
 
         Set entropy_map=true for the byte distribution across the file.
@@ -132,10 +168,17 @@ def create_server(roots: list[Path] | None = None, settings: Settings | None = N
         and format-specific details (imphash, Rich header, DEX classes, ...).
         details.bundler names a recognized installer or application bundler,
         which often explains high entropy but does not prove the file is safe.
+
+        Set archives=true to look inside a ZIP, TAR or gzip TAR (one level, in
+        memory). The result then has counts and one report per member instead.
         """
         p = resolve(path)
         if not p.is_file():
             raise ToolError(f"{path}: not a file")
+        if settings.archives if archives is None else archives:
+            members = scan_members(p, entropy_map)
+            if members is not None:
+                return members
         return scan_one(p, entropy_map).to_dict()
 
     @server.tool(annotations=READ_ONLY)
@@ -154,7 +197,48 @@ def create_server(roots: list[Path] | None = None, settings: Settings | None = N
             raise ToolError(f"{path}: not a directory")
         limit = max(1, min(max_files, MAX_FILES_LIMIT))
         recurse = settings.recursive if recursive is None else recursive
-        return {"directory": str(root), **_scan_tree(root, recurse, only_flagged, limit, settings)}
+        tree = _scan_tree(root, recurse, only_flagged, limit, settings)
+        return {
+            "directory": str(root),
+            "files_read": tree.read,
+            "truncated": tree.truncated,
+            "counts": tree.counts,
+            "allowed": tree.batch.allowed,
+            "reports": _ranked(tree.reports),
+        }
+
+    @server.tool(annotations=READ_ONLY)
+    def compare_scans(
+        before: str, after: str, recursive: bool = True, max_files: int = 200
+    ) -> dict:
+        """Compare two builds: two files, or two directories matched by relative path.
+
+        Returns counts per status and every difference, largest score increase
+        first. Status is new, removed, resolved (flagged before, clean now) or
+        changed (score, verdict or content differs). Unchanged files are only
+        counted. max_files applies to each directory (hard limit 2000). If
+        truncated is true, new and removed files may be wrong; raise max_files.
+        """
+        old, new = resolve(before), resolve(after)
+        if old.is_dir() != new.is_dir():
+            raise ToolError("before and after must both be files or both be directories")
+        if old.is_dir():
+            limit = max(1, min(max_files, MAX_FILES_LIMIT))
+            trees = [_scan_tree(p, recursive, False, limit, settings) for p in (old, new)]
+            sides = [
+                {_relative(r.path, root): r for r in tree.reports}
+                for root, tree in zip((old, new), trees, strict=True)
+            ]
+            truncated = any(tree.truncated for tree in trees)
+        else:
+            sides = [{new.name: scan_one(p)} for p in (old, new)]
+            truncated = False
+        return {
+            "before": str(old),
+            "after": str(new),
+            "truncated": truncated,
+            **compare_reports(*sides),
+        }
 
     @server.tool(annotations=READ_ONLY)
     def list_rules(format: str | None = None) -> dict:
