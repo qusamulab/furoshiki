@@ -49,6 +49,11 @@ class Report:
         """Reason from the allow list. The score and findings stay visible."""
         return self.details.get("allowed")
 
+    @property
+    def bundlers(self) -> list[str]:
+        """Installer or application bundler. Informational, never scored."""
+        return self.details.get("bundler", [])
+
     def to_dict(self) -> dict:
         d = asdict(self)
         for r in d["regions"]:

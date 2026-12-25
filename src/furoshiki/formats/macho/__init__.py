@@ -3,6 +3,7 @@
 import hashlib
 from dataclasses import replace
 
+from .. import bundlers
 from ..base import FormatResult
 from .parser import FAT, THIN, magic, parse
 from .rules import evaluate
@@ -31,6 +32,7 @@ class _MachO:
                 "architectures": [s.architecture for s in slices],
                 "bits": [s.bits for s in slices],
                 "code_signature_commands": [s.architecture for s in slices if s.code_signature],
+                **bundlers.details(bundlers.identify(data)),
             },
         )
 

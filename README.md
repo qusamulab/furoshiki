@@ -290,6 +290,21 @@ Every rule that fires adds points. The total is capped at 100. Default verdicts 
 Rules that identify a specific packer or obfuscator also add its name to
 `packers`.
 
+### Installers and bundlers
+
+Installers and one-file applications carry a compressed payload, so they can
+score like packed files. When the scanner recognizes the tool, the report names it
+next to the format and in `details.bundler`:
+
+| format | recognized |
+|--------|------------|
+| PE | NSIS, Inno Setup, WiX Burn, 7-Zip SFX, WinRAR SFX, PyInstaller, Nuitka |
+| ELF | AppImage, PyInstaller, Nuitka |
+| Mach-O | PyInstaller, Nuitka |
+
+This never lowers the score. The markers are easy to forge, and malware is
+often delivered with the same tools.
+
 ## Design
 
 ```
@@ -319,6 +334,7 @@ src/furoshiki/
 ├── output/           # text, json, html (styled by report.css), sarif, yara writers
 └── formats/
     ├── base.py       # Format protocol, FormatResult, shared thresholds
+    ├── bundlers.py   # installer and application bundler names (not scored)
     ├── pe/           # parser (pefile), model, rules, signatures, rich (Rich header)
     ├── elf/          # dependency-free parser (32/64-bit, LE/BE), model, rules
     ├── macho/        # thin and universal parser, slice model, rules

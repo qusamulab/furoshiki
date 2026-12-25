@@ -27,6 +27,7 @@ LABELS = {
     "program_headers": "Program headers", "section_headers": "Section headers",
     "entries": "ZIP entries", "dex_classes": "Classes per DEX", "native_libs": "Native libraries",
     "assets": "Assets", "allowed": "Allowed",
+    "bundler": "Installer / bundler",
 }
 HIDDEN = {"bits", "machine", "entropy_map"}  # already shown in "Type"
 
@@ -74,6 +75,7 @@ def _profile(values: list[float], lang: str) -> str:
 
 def _chips(r: Report, lang: str) -> str:
     chips = [f'<span class="chip packer">{_e(p)}</span>' for p in r.packers]
+    chips += [f'<span class="chip">{_e(b)}</span>' for b in r.bundlers]
     if r.allowed:
         chips.append(f'<span class="chip" title="{_e(r.allowed)}">{label("allowed", lang)}</span>')
     return "".join(chips)

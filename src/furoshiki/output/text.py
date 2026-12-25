@@ -124,7 +124,7 @@ def render(
         return f"{badge:<10}       {r.path}\n   {style.dim(r.error)}"
 
     badge = style.verdict(f"{label(r.verdict, style.lang).upper():<10}", r.verdict)
-    meta = [kind(r)] + ([", ".join(r.packers)] if r.packers else [])
+    meta = [kind(r)] + [", ".join(names) for names in (r.packers, r.bundlers) if names]
     head = (
         f"{badge} {r.score:>3}{style.bar(r.score, r.verdict)}  {style.bold(r.path)}  "
         + style.dim(f"{style.dot} " + f" {style.dot} ".join(meta))

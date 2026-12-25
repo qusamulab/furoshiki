@@ -130,6 +130,8 @@ def create_server(roots: list[Path] | None = None, settings: Settings | None = N
         Returns score (0-100), verdict (clean / suspicious / packed), identified
         packers, every finding with its points, per-section / segment entropy
         and format-specific details (imphash, Rich header, DEX classes, ...).
+        details.bundler names a recognized installer or application bundler,
+        which often explains high entropy but does not prove the file is safe.
         """
         p = resolve(path)
         if not p.is_file():

@@ -72,6 +72,10 @@ def parse(data: bytes) -> PEInfo:
     overlay_off = pe.get_overlay_data_start_offset()
     overlay = data[overlay_off:] if overlay_off else b""
 
+    payload_offset = max(
+        (s.PointerToRawData + s.SizeOfRawData for s in pe.sections if s.SizeOfRawData), default=0
+    )
+
     tls_callbacks = 0
     tls = getattr(pe, "DIRECTORY_ENTRY_TLS", None)
     if tls is not None and tls.struct.AddressOfCallBacks:
@@ -108,5 +112,6 @@ def parse(data: bytes) -> PEInfo:
         imphash=imphash,
         rich=rich.parse(data),
         is_dotnet=is_dotnet,
+        payload_offset=payload_offset,
         data=data,
     )
