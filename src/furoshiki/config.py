@@ -18,6 +18,27 @@ if sys.version_info < (3, 11):
 else:
     import tomllib
 
+LANGUAGES = ("en", "ja")
+STREAMING_FORMATS = ("text", "json")
+DOCUMENT_FORMATS = ("html", "sarif", "yara")
+OUTPUT_FORMATS = STREAMING_FORMATS + DOCUMENT_FORMATS
+MAX_JOBS = 32
+
+# Accepted TOML sections and the exact type of each setting.
+SCHEMA: dict[str, dict[str, type]] = {
+    "scan": {
+        "recursive": bool,
+        "jobs": int,
+        "exclude": list,
+        "archives": bool,
+        "cache": bool,
+        "entropy_map": bool,
+        "rules": str,
+    },
+    "output": {"format": str, "lang": str},
+    "scoring": {"suspicious": int, "packed": int},
+}
+
 
 @dataclass(frozen=True)
 class CustomRule:
@@ -33,6 +54,31 @@ class CustomRule:
         return None
 
 
+def _parse_rule(position: int, row: object, taken: set[str]) -> CustomRule:
+    required = {"id", "format", "points", "title"}
+    if not isinstance(row, dict) or set(row) not in (required | {"text"}, required | {"hex"}):
+        raise ValueError(f"rule {position}: expected id, format, points, title and text or hex")
+    rid, fmt, points, title = (row[k] for k in ("id", "format", "points", "title"))
+    value = row.get("text", row.get("hex"))
+    if (
+        not isinstance(rid, str)
+        or not re.fullmatch("[A-Z][A-Z0-9_-]{1,39}", rid)
+        or rid in taken
+        or fmt not in FORMAT_NAMES
+        or type(points) is not int
+        or not 1 <= points <= 100
+        or not isinstance(title, str)
+        or not title.isprintable()
+        or not 1 <= len(title) <= 200
+        or not isinstance(value, str)
+    ):
+        raise ValueError(f"invalid or duplicate rule at position {position}")
+    pattern = value.encode() if "text" in row else bytes.fromhex(value)
+    if not 1 <= len(pattern) <= 4096:
+        raise ValueError(f"{rid}: expected 1 to 4096 pattern bytes")
+    return CustomRule(RuleInfo(rid, fmt, points, title), pattern)
+
+
 def load_rules(path: Path) -> tuple[CustomRule, ...]:
     if path.stat().st_size > 1024 * 1024:
         raise ValueError("rule file exceeds 1 MiB")
@@ -42,32 +88,13 @@ def load_rules(path: Path) -> tuple[CustomRule, ...]:
         raise ValueError(f"invalid YAML in {path}") from exc
     if not isinstance(rows, list) or not 1 <= len(rows) <= 128:
         raise ValueError("expected a YAML list of 1 to 128 rules")
-    rules = {}
+    taken = set(RULES)
+    rules = []
     for i, row in enumerate(rows, 1):
-        required = {"id", "format", "points", "title"}
-        if not isinstance(row, dict) or set(row) not in (required | {"text"}, required | {"hex"}):
-            raise ValueError(f"rule {i}: expected id, format, points, title and text or hex")
-        rid, fmt, points, title = (row[k] for k in ("id", "format", "points", "title"))
-        value = row.get("text", row.get("hex"))
-        if (
-            not isinstance(rid, str)
-            or not re.fullmatch("[A-Z][A-Z0-9_-]{1,39}", rid)
-            or rid in RULES
-            or rid in rules
-            or fmt not in FORMAT_NAMES
-            or type(points) is not int
-            or not 1 <= points <= 100
-            or not isinstance(title, str)
-            or not title.isprintable()
-            or not 1 <= len(title) <= 200
-            or not isinstance(value, str)
-        ):
-            raise ValueError(f"invalid or duplicate rule at position {i}")
-        pattern = value.encode() if "text" in row else bytes.fromhex(value)
-        if not 1 <= len(pattern) <= 4096:
-            raise ValueError(f"{rid}: expected 1 to 4096 pattern bytes")
-        rules[rid] = CustomRule(RuleInfo(rid, fmt, points, title), pattern)
-    return tuple(rules.values())
+        rule = _parse_rule(i, row, taken)
+        taken.add(rule.info.id)
+        rules.append(rule)
+    return tuple(rules)
 
 
 @dataclass(frozen=True)
@@ -105,40 +132,31 @@ class Settings:
     lang: str = "en"
 
 
+def _check_schema(doc: dict) -> None:
+    for section, values in doc.items():
+        if section not in SCHEMA or not isinstance(values, dict):
+            raise ValueError(f"unknown section {section}")
+        for name, value in values.items():
+            if type(value) is not SCHEMA[section].get(name):
+                raise ValueError(f"unknown setting or wrong type: {section}.{name}")
+
+
 def load_config(path: Path | None) -> Settings:
     if not path:
         return Settings()
     with path.open("rb") as stream:
         doc = tomllib.load(stream)
-    sections = {
-        "scan": {
-            "recursive": bool,
-            "jobs": int,
-            "exclude": list,
-            "archives": bool,
-            "cache": bool,
-            "entropy_map": bool,
-            "rules": str,
-        },
-        "output": {"format": str, "lang": str},
-        "scoring": {"suspicious": int, "packed": int},
-    }
-    for key, values in doc.items():
-        if key not in sections or not isinstance(values, dict):
-            raise ValueError(f"unknown section {key}")
-        for name, value in values.items():
-            if type(value) is not sections[key].get(name):
-                raise ValueError(f"unknown setting or wrong type: {key}.{name}")
+    _check_schema(doc)
     scan = doc.get("scan", {})
     output = doc.get("output", {})
     exclude = scan.pop("exclude", [])
     if not all(isinstance(x, str) and x for x in exclude):
         raise ValueError("exclude must contain nonempty strings")
-    if not 1 <= scan.get("jobs", 1) <= 32:
-        raise ValueError("jobs must be between 1 and 32")
-    if output.get("lang", "en") not in ("ja", "en"):
+    if not 1 <= scan.get("jobs", 1) <= MAX_JOBS:
+        raise ValueError(f"jobs must be between 1 and {MAX_JOBS}")
+    if output.get("lang", "en") not in LANGUAGES:
         raise ValueError("lang must be ja or en")
-    if output.get("format", "text") not in ("text", "html", "json", "sarif", "yara"):
+    if output.get("format", "text") not in OUTPUT_FORMATS:
         raise ValueError("unknown output format")
     rules = load_rules(path.parent / scan.pop("rules")) if "rules" in scan else ()
     policy = Policy(

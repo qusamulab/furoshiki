@@ -10,7 +10,7 @@ from dataclasses import asdict
 from pathlib import Path
 
 from .config import Policy
-from .report import Finding, Region, Report
+from .report import VERDICTS, Finding, Region, Report
 
 SCHEMA = 1
 
@@ -27,7 +27,7 @@ def load(file: Path, path: str) -> Report | None:
         if file.stat().st_size > 16 * 1024 * 1024:
             return None
         d = json.loads(file.read_bytes())
-        if d["sha256"] != file.stem or d["verdict"] not in ("clean", "packed", "suspicious"):
+        if d["sha256"] != file.stem or d["verdict"] not in VERDICTS:
             return None
         d["findings"] = [Finding(**item) for item in d["findings"]]
         d["regions"] = [Region(**item) for item in d["regions"]]

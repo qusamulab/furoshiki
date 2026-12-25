@@ -10,7 +10,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import TextIO
 
-from .arguments import build_parser, resolve_options
+from .arguments import build_parser, parse_arguments, resolve_options
 from .baseline import Baseline
 from .config import DEFAULT_POLICY, Policy
 from .formats import FORMAT_NAMES
@@ -88,35 +88,21 @@ def explain(rule_id: str, style: Style, policy: Policy = DEFAULT_POLICY) -> tupl
     return (f"{style.bold(r.id)}  {r.format.upper()}  +{r.points} points\n{r.check}", True)
 
 
-def main(argv: list[str] | None = None) -> int:
-    ap = build_parser()
-    args = ap.parse_args(argv)
-    options, baseline = resolve_options(ap, args)
-    policy = options.policy
-    if args.web:
-        from .web import serve
+def _serve_web(args: argparse.Namespace, options: ScanOptions) -> int:
+    from .web import serve
 
-        if args.paths or args.output or baseline:
-            ap.error("--web accepts uploads only")
-        try:
-            serve(args.port, options, args.lang)
-        except OSError as exc:
-            print(f"furoshiki: {exc}", file=sys.stderr)
-            return EXIT_ERROR
-        return EXIT_OK
-    out_style = make_style(use_color(args.color, sys.stdout), sys.stdout)
-    out_style.lang = args.lang
+    try:
+        serve(args.port, options, args.lang)
+    except OSError as exc:
+        print(f"furoshiki: {exc}", file=sys.stderr)
+        return EXIT_ERROR
+    return EXIT_OK
 
-    if args.list_rules:
-        print(list_rules(out_style, policy))
-        return EXIT_OK
-    if args.explain:
-        text, ok = explain(args.explain, out_style, policy)
-        print(text, file=sys.stdout if ok else sys.stderr)
-        return EXIT_OK if ok else EXIT_ERROR
-    if not args.paths:
-        ap.error("no files or directories given (try: furoshiki -r .)")
 
+def _select_files(
+    ap: argparse.ArgumentParser, args: argparse.Namespace, options: ScanOptions
+) -> tuple[list[Path], list[str]]:
+    """Collect inputs, keeping the report cache and the output file out of the scan."""
     files, missing = collect_files(args.paths, args.recursive, options.exclude)
     if options.cache_dir:
         root = options.cache_dir.resolve()
@@ -132,6 +118,31 @@ def main(argv: list[str] | None = None) -> int:
             ap.error("output must not be a link")
         if target.exists():
             files = [p for p in files if p.resolve() != target]
+    return files, missing
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = build_parser()
+    args = parse_arguments(ap, sys.argv[1:] if argv is None else argv)
+    options, baseline = resolve_options(ap, args)
+    if args.web:
+        if args.paths or args.output or baseline:
+            ap.error("--web accepts uploads only")
+        return _serve_web(args, options)
+
+    out_style = make_style(use_color(args.color, sys.stdout), sys.stdout)
+    out_style.lang = args.lang
+    if args.list_rules:
+        print(list_rules(out_style, options.policy))
+        return EXIT_OK
+    if args.explain:
+        text, ok = explain(args.explain, out_style, options.policy)
+        print(text, file=sys.stdout if ok else sys.stderr)
+        return EXIT_OK if ok else EXIT_ERROR
+    if not args.paths:
+        ap.error("no files or directories given (try: furoshiki -r .)")
+
+    files, missing = _select_files(ap, args, options)
     for m in missing:
         print(f"furoshiki: {m}: not found", file=sys.stderr)
     try:
@@ -158,6 +169,23 @@ def main(argv: list[str] | None = None) -> int:
     return EXIT_OK
 
 
+def _shows_progress(args: argparse.Namespace, file_count: int) -> bool:
+    """Skip the progress line when streamed text on the same terminal already shows it."""
+    if args.quiet or not sys.stderr.isatty():
+        return False
+    streams_to_terminal = not args.output and sys.stdout.isatty() and args.format == "text"
+    return not streams_to_terminal or file_count > 20
+
+
+def _print_comparison(baseline: Baseline, lang: str, stream: TextIO) -> None:
+    not_scanned = "未検出" if lang == "ja" else "NOT SCANNED"
+    for path in sorted(baseline.previous):
+        print(not_scanned, path, file=stream)
+    if baseline.counts:
+        summary = " · ".join(f"{n} {label(k, lang)}" for k, n in baseline.counts.items())
+        print(summary, file=stream)
+
+
 def _run_scan(
     args: argparse.Namespace,
     files: list[Path],
@@ -169,12 +197,7 @@ def _run_scan(
 ) -> BatchScan:
     text_mode = args.format == "text"
     document = args.format in DOCUMENT
-    show_progress = (
-        not args.quiet
-        and sys.stderr.isatty()
-        and (bool(args.output) or not sys.stdout.isatty() or not text_mode or len(files) > 20)
-    )
-    progress = Progress(len(files), enabled=show_progress)
+    progress = Progress(len(files), enabled=_shows_progress(args, len(files)))
     batch = BatchScan(only_flagged=args.only_flagged, baseline=baseline)
     reports: list[Report] = []
     started = time.monotonic()
@@ -182,7 +205,7 @@ def _run_scan(
     try:
         for i, path in enumerate(files, 1):
             progress.update(i, path)
-            for item in next(groups) or [None]:
+            for item in next(groups):
                 report = batch.record(item)
                 if report is None:
                     continue
@@ -208,15 +231,7 @@ def _run_scan(
     if document:
         out.write(render_document(reports, args.format, lang=args.lang, policy=options.policy))
     if baseline and not args.quiet:
-        stream = out if text_mode else sys.stderr
-        for old in sorted(baseline.previous):
-            print(("未検出" if args.lang == "ja" else "NOT SCANNED"), old, file=stream)
-
-        if baseline.counts:
-            print(
-                " · ".join(f"{n} {label(k, args.lang)}" for k, n in baseline.counts.items()),
-                file=stream,
-            )
+        _print_comparison(baseline, args.lang, out if text_mode else sys.stderr)
     if text_mode and not args.quiet and batch.total and batch.total + missing > 1:
         print(render_summary(batch, missing, time.monotonic() - started, style), file=out)
     return batch

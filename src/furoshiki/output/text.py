@@ -15,7 +15,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from ..formats.base import HIGH_ENTROPY
-from ..report import Report
+from ..report import STATUSES, Report
 from ..scan import BatchScan
 from .labels import change_text, label
 
@@ -82,10 +82,37 @@ def kind(r: Report) -> str:
     return r.format.upper()
 
 
+def region_heading(r: Report) -> str:
+    """Label key for the region table."""
+    return "Sections" if r.format == "pe" else "Segments"
+
+
 def _truncate(text: str, room: int, style: Style) -> str:
     if style.width is None or room <= 8 or len(text) <= room:
         return text
     return text[: room - 1] + ("…" if style.unicode else "~")
+
+
+def _verbose_lines(r: Report, style: Style) -> list[str]:
+    lines = [style.dim(f"   sha256 {r.sha256}")]
+    if r.details:
+        details = "  ".join(
+            f"{k}={fmt_value(v)}"
+            for k, v in r.details.items()
+            if k not in ("entropy_map", "change")  # shown above the findings
+        )
+        lines.append(style.dim(f"   {details}"))
+    if r.regions:
+        lines.append(style.dim(f"   {label(region_heading(r), style.lang).lower()}"))
+    for g in r.regions:
+        ent = f"{g.entropy:.2f}"
+        if g.entropy >= HIGH_ENTROPY:
+            ent = style.verdict(ent, "packed")
+        lines.append(
+            f"     {g.name or '<noname>':<10} {g.perms}  raw 0x{g.raw_size:<8x} "
+            f"virt 0x{g.virtual_size:<8x} entropy {ent}"
+        )
+    return lines
 
 
 def render(
@@ -123,33 +150,7 @@ def render(
         )
 
     if verbose:
-        lines.append(style.dim(f"   sha256 {r.sha256}"))
-        if r.details:
-            lines.append(
-                style.dim(
-                    "   "
-                    + "  ".join(
-                        f"{k}={fmt_value(v)}"
-                        for k, v in r.details.items()
-                        if k not in ("entropy_map", "change")
-                    )
-                )
-            )
-        if r.regions:
-            lines.append(
-                style.dim(
-                    "   "
-                    + label("Sections" if r.format == "pe" else "Segments", style.lang).lower()
-                )
-            )
-        for g in r.regions:
-            ent = f"{g.entropy:.2f}"
-            if g.entropy >= HIGH_ENTROPY:
-                ent = style.verdict(ent, "packed")
-            lines.append(
-                f"     {g.name or '<noname>':<10} {g.perms}  raw 0x{g.raw_size:<8x} "
-                f"virt 0x{g.virtual_size:<8x} entropy {ent}"
-            )
+        lines += _verbose_lines(r, style)
     return "\n".join(lines)
 
 
@@ -161,7 +162,7 @@ def render_summary(batch: BatchScan, missing: int, seconds: float, style: Style)
     ja = style.lang == "ja"
     if ja:
         parts = [f"{total} 件（{seconds:.1f} 秒）"]
-    for v in ("packed", "suspicious", "clean", "error"):
+    for v in STATUSES:
         if counts.get(v):
             parts.append(style.verdict(f"{counts[v]} {label(v, style.lang)}", v))
     if skipped:

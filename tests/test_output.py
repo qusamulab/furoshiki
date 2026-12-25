@@ -8,7 +8,9 @@ import shutil
 import pytest
 
 from furoshiki import analyze_file
+from furoshiki.catalog import RuleInfo
 from furoshiki.cli import main
+from furoshiki.config import CustomRule, Policy
 from furoshiki.output import html, sarif, yara
 from furoshiki.output.yara import mask_operands
 from furoshiki.report import Finding, Region, Report
@@ -105,6 +107,36 @@ def test_sarif_structure(reports):
 def test_sarif_clean_only_has_no_results():
     clean = [analyze_file(PE_FIXTURES / "cli-64.exe")]
     assert json.loads(sarif.render(clean))["runs"][0]["results"] == []
+
+
+def sarif_run(report: Report, **kwargs) -> dict:
+    return json.loads(sarif.render([report], **kwargs))["runs"][0]
+
+
+def test_sarif_rule_points_come_from_the_catalog():
+    """FR010 scores 8 for .rsrc only, but the rule itself is worth 25."""
+    local = CustomRule(RuleInfo("LOCAL1", "pe", 7, "Local"), b"MZ")
+    report = Report("a.exe", "pe", "ab" * 32, 13, "clean", [],
+                    [Finding("FR010", "High entropy", 8, ".rsrc"),
+                     Finding("LOCAL1", "Local", 5, "x"), Finding("GONE1", "Unknown", 3, "x")])
+    run = sarif_run(report, policy=Policy(rules=(local,)))
+    points = {r["id"]: r["properties"]["points"] for r in run["tool"]["driver"]["rules"]}
+    assert points == {"FR010": 25, "LOCAL1": 7, "GONE1": 3}
+    assert "(+8;" in run["results"][0]["message"]["text"]
+
+
+@pytest.mark.parametrize("path,uri", [
+    ("dist/app.exe", "dist/app.exe"),
+    ("my dir/a b#1%.exe", "my%20dir/a%20b%231%25.exe"),
+    ("c:x.exe", "c%3Ax.exe"),
+    ("日本.exe", "%E6%97%A5%E6%9C%AC.exe"),
+    ("b.zip!/pe/a b.exe", "b.zip!/pe/a%20b.exe"),
+    ("/tmp/a b.exe", "file:///tmp/a%20b.exe"),
+])
+def test_sarif_uris_are_escaped(path, uri):
+    report = Report(path, "pe", "ab" * 32, 40, "suspicious", [], [Finding("FR001", "t", 40, "d")])
+    location = sarif_run(report)["results"][0]["locations"][0]["physicalLocation"]
+    assert location["artifactLocation"]["uri"] == uri
 
 
 # --- YARA ------------------------------------------------------------------

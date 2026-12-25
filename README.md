@@ -289,7 +289,7 @@ src/furoshiki/
 ├── mcp_server.py     # MCP server (furoshiki-mcp)
 ├── entropy.py        # Shannon entropy
 ├── errors.py         # UnsupportedFormatError
-├── output/           # text, json, html, sarif, yara writers
+├── output/           # text, json, html (styled by report.css), sarif, yara writers
 └── formats/
     ├── base.py       # Format protocol, FormatResult, shared thresholds
     ├── pe/           # parser (pefile), model, rules, signatures, rich (Rich header)

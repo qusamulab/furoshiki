@@ -55,7 +55,6 @@ class ElfInfo:
     header_bytes: bytes = b""
     tail_bytes: bytes = b""
     ep_bytes: bytes = b""  # bytes at the entry point (file offset)
-    file_entropy: float = 0.0
     data: bytes = field(default=b"", repr=False)
 
     @property

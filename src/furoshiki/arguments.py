@@ -6,8 +6,7 @@ from pathlib import Path
 
 from . import __version__
 from .baseline import Baseline
-from .config import load_config, load_rules
-from .output import FORMATS
+from .config import LANGUAGES, MAX_JOBS, OUTPUT_FORMATS, load_config, load_rules
 from .report import PACKED, SUSPICIOUS
 from .scan import ScanOptions
 
@@ -47,7 +46,7 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument(
         "-r", "--recursive", action=argparse.BooleanOptionalAction, help="recurse into directories"
     )
-    scan.add_argument("-j", "--jobs", type=int, help="parallel workers (1-32)")
+    scan.add_argument("-j", "--jobs", type=int, help=f"parallel workers (1-{MAX_JOBS})")
     scan.add_argument("--exclude", action="append", default=[], help="exclude a glob (repeatable)")
     scan.add_argument("--rules", type=Path, help="trusted YAML rules file")
     scan.add_argument("--baseline", type=Path, help="compare with a previous JSON Lines report")
@@ -83,10 +82,10 @@ def build_parser() -> argparse.ArgumentParser:
     out.add_argument(
         "-f",
         "--format",
-        choices=FORMATS,
+        choices=OUTPUT_FORMATS,
         help="text (default), json (JSON Lines), html, sarif or yara",
     )
-    out.add_argument("--lang", choices=("en", "ja"), help="text and HTML language")
+    out.add_argument("--lang", choices=LANGUAGES, help="text and HTML language")
     out.add_argument(
         "--json",
         action="store_const",
@@ -123,6 +122,15 @@ def build_parser() -> argparse.ArgumentParser:
     return ap
 
 
+def parse_arguments(ap: argparse.ArgumentParser, argv: list[str]) -> argparse.Namespace:
+    """Accept options between paths. Everything after ``--`` is a path."""
+    # Split here because Python 3.10 mishandles "--" in parse_intermixed_args.
+    split = argv.index("--") if "--" in argv else len(argv)
+    args = ap.parse_intermixed_args(argv[:split])
+    args.paths = [*args.paths, *argv[split + 1 :]]
+    return args
+
+
 def resolve_options(
     ap: argparse.ArgumentParser, args: argparse.Namespace
 ) -> tuple[ScanOptions, Baseline | None]:
@@ -140,8 +148,8 @@ def resolve_options(
     for key in ("recursive", "jobs", "archives", "cache", "format", "lang"):
         if getattr(args, key) is None:
             setattr(args, key, getattr(settings, key))
-    if not 1 <= args.jobs <= 32:
-        ap.error("--jobs must be between 1 and 32")
+    if not 1 <= args.jobs <= MAX_JOBS:
+        ap.error(f"--jobs must be between 1 and {MAX_JOBS}")
     if not 0 <= args.port <= 65535:
         ap.error("invalid port")
     cache_dir = args.cache_dir or (Path.home() / ".cache" / "furoshiki" if args.cache else None)

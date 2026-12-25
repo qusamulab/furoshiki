@@ -92,44 +92,55 @@ def _meta(r: Report) -> list[str]:
     ]
 
 
-def _rule(r: Report) -> str | None:
-    exact = f'hash.sha256(0, filesize) == "{r.sha256}"'
-    ep = r.details.get("entry_bytes")
-    strings: list[str] = []
-    loose: list[str] = []
+# Cheap first condition per format. Mach-O has several magics, so it relies on the hash.
+HEADS = {
+    "pe": "uint16(0) == 0x5A4D",
+    "elf": "uint32(0) == 0x464C457F",
+    "apk": "uint32(0) == 0x04034B50",
+    "macho": "true",
+}
 
+
+def _pe_shape(r: Report) -> str | None:
+    """Same imphash or same section names."""
+    shape = []
+    if r.details.get("imphash"):
+        shape.append(f'pe.imphash() == "{r.details["imphash"]}"')
+    names = sorted({g.name for g in r.regions})
+    if names:
+        sections = [f"for any s in pe.sections : (s.name == {_str(n)})" for n in names]
+        shape.append(f"({' and '.join(sections)} and pe.number_of_sections == {len(names)})")
+    return f"({' or '.join(shape)})" if shape else None
+
+
+def _packer_shape(r: Report) -> str | None:
+    """Condition matching files wrapped the same way, on top of the entry-point bytes."""
     if r.format == "pe":
-        head = "uint16(0) == 0x5A4D"
-        names = sorted({g.name for g in r.regions})
-        shape = []
-        if r.details.get("imphash"):
-            shape.append(f'pe.imphash() == "{r.details["imphash"]}"')
-        if names:
-            shape.append("(" + " and ".join(
-                f"for any s in pe.sections : (s.name == {_str(n)})" for n in names)
-                + f" and pe.number_of_sections == {len(names)})")
-        if ep and shape:
-            strings.append(f"        $ep = {_hex(ep)}")
-            loose.append(f"($ep at pe.entry_point and ({' or '.join(shape)}))")
-    elif r.format == "elf":
-        head = "uint32(0) == 0x464C457F"
-        if ep:
-            strings.append(f"        $ep = {_hex(ep)}")
-            loose.append(f"($ep at elf.entry_point and "
-                         f"elf.number_of_segments == {_segments(r)})")
-    elif r.format == "macho":
-        head = "true"  # exact hash only
-    elif r.format == "apk":
-        head = "uint32(0) == 0x04034B50"
-    else:
-        return None
+        shape = _pe_shape(r)
+        return f"($ep at pe.entry_point and {shape})" if shape else None
+    if r.format == "elf":
+        return f"($ep at elf.entry_point and elf.number_of_segments == {_segments(r)})"
+    return None
 
-    cond = " or\n            ".join([exact, *loose])
-    lines = [f"rule {_name(r)}", "{", "    meta:", *_meta(r)]
-    if strings:
-        lines += ["    strings:", *strings]
-    lines += ["    condition:", f"        {head} and (", f"            {cond}", "        )", "}"]
-    return "\n".join(lines)
+
+def _rule(r: Report) -> str | None:
+    if r.format not in HEADS:
+        return None
+    conditions = [f'hash.sha256(0, filesize) == "{r.sha256}"']
+    strings: list[str] = []
+    ep = r.details.get("entry_bytes")
+    shape = _packer_shape(r) if ep else None
+    if shape:
+        strings = ["    strings:", f"        $ep = {_hex(ep)}"]
+        conditions.append(shape)
+    return "\n".join([
+        f"rule {_name(r)}", "{",
+        "    meta:", *_meta(r),
+        *strings,
+        "    condition:", f"        {HEADS[r.format]} and (",
+        "            " + " or\n            ".join(conditions),
+        "        )", "}",
+    ])
 
 
 def _segments(r: Report) -> int:
