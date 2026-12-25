@@ -41,7 +41,7 @@ def render(reports: list[Report], *, policy: Policy = DEFAULT_POLICY) -> str:
                     "id": f.rule_id,
                     "name": f.title.title().replace(" ", "").replace("/", ""),
                     "shortDescription": {"text": f.title},
-                    "helpUri": f"{INFO_URI}#rules",
+                    "helpUri": f"{INFO_URI}/blob/main/docs/rules.md",
                     # A finding can score less than its rule, so prefer the catalog.
                     "properties": {"points": info.points if info else f.score},
                 }

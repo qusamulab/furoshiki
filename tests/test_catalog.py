@@ -1,4 +1,4 @@
-"""The rule catalog (used by the MCP server) must match the rule code and README."""
+"""The rule catalog (used by the MCP server) must match the rule code and docs."""
 
 from __future__ import annotations
 
@@ -20,10 +20,10 @@ def test_catalog_matches_rule_code():
     assert set(RULES) == ids_in_code()
 
 
-def test_catalog_matches_readme_points():
-    readme = (ROOT / "README.md").read_text()
+def test_catalog_matches_documented_points():
+    docs = (ROOT / "docs" / "rules.md").read_text(encoding="utf-8")
     table = {rid: int(pts) for rid, pts in re.findall(r"^\| (FR\d{3}) \| .+? \| (\d+) \|$",
-                                                       readme, re.M)}
+                                                       docs, re.M)}
     assert table == {rid: r.points for rid, r in RULES.items()}
 
 
