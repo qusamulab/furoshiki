@@ -13,6 +13,12 @@ inputs:
   fail-score:
     description: Optional minimum score that fails the step
     default: ''
+  baseline:
+    description: Optional JSON Lines report of a previous scan to compare with
+    default: ''
+  fail-on-new:
+    description: Set to true to fail only for flagged files that are new or score higher than the baseline
+    default: 'false'
   jobs:
     description: Parallel workers
     default: '1'
@@ -34,6 +40,8 @@ runs:
         SCORE: ${{ inputs.fail-score }}
         JOBS: ${{ inputs.jobs }}
         CONFIG: ${{ inputs.config }}
+        BASELINE: ${{ inputs.baseline }}
+        FAIL_ON_NEW: ${{ inputs.fail-on-new }}
       run: |
         set -euo pipefail
         venv="$(mktemp -d "$RUNNER_TEMP/furoshiki.XXXXXXXX")"
@@ -42,4 +50,6 @@ runs:
         args=(--recursive --jobs "$JOBS" --format "$FORMAT" --output "$OUTPUT")
         if [[ -n "$SCORE" ]]; then args+=(--fail-score "$SCORE"); fi
         if [[ -n "$CONFIG" ]]; then args+=(--config "$CONFIG"); fi
+        if [[ -n "$BASELINE" ]]; then args+=(--baseline "$BASELINE"); fi
+        if [[ "$FAIL_ON_NEW" == true ]]; then args+=(--fail-on-new); fi
         "$venv/bin/furoshiki" "${args[@]}" -- "$SCAN_PATH"

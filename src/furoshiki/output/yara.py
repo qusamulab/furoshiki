@@ -149,7 +149,7 @@ def _segments(r: Report) -> int:
 
 def render(reports: list[Report], include_clean: bool = False) -> str:
     chosen = [r for r in reports
-              if not r.error and (include_clean or r.verdict != "clean")]
+              if not r.error and (include_clean or (r.verdict != "clean" and not r.allowed))]
     unique = {r.sha256: r for r in chosen}
     rules = [x for x in (_rule(r) for r in unique.values()) if x]
     modules = {"hash"}

@@ -44,6 +44,11 @@ class Report:
     details: dict = field(default_factory=dict)  # format-specific extras
     error: str | None = None
 
+    @property
+    def allowed(self) -> str | None:
+        """Reason from the allow list. The score and findings stay visible."""
+        return self.details.get("allowed")
+
     def to_dict(self) -> dict:
         d = asdict(self)
         for r in d["regions"]:

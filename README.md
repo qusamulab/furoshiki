@@ -46,6 +46,12 @@ uv run furoshiki --web --port 8765 --lang ja --entropy-map
   delta. Paths absent from this scan are listed separately as `NOT SCANNED`
   because a file can be removed, excluded or unsupported. With non-text output
   the summary goes to stderr. `--quiet` suppresses it.
+- `--fail-on-new` with `--baseline` exits 2 only for flagged files that are new or
+  score higher than before, so known findings do not fail every build. Add
+  `--fail-score N` to ignore new files below N. Paths identify files, so a renamed
+  file counts as new.
+- `--disable RULE` (repeatable) ignores a rule in every report. See
+  [Tuning](#tuning-false-positives) for the configuration file and the allow list.
 - `--entropy-map` computes Shannon entropy across up to 64 consecutive ranges
   covering the whole file. Text shows a sparkline, HTML shows a chart with a
   7.2-bit marker, and JSON includes `details.entropy_map`. This does not add points.
@@ -122,6 +128,26 @@ and `--explain`. No scripts or expressions are evaluated.
   hex: "4c 41 42 2d 44 45 4d 4f"
 ```
 
+### Tuning false positives
+
+```toml
+[scoring]
+disable = ["FR051", "FR070"]
+
+[[allow]]
+sha256 = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+reason = "In-house installer, reviewed 2026-12"
+```
+
+- A disabled rule adds no findings and no points. Unknown IDs are an error.
+  FR230 still scores native libraries with every built-in ELF rule.
+- An allowed file keeps its score, verdict and findings, plus the reason in
+  `details.allowed`. It never triggers `--fail-score` or `--fail-on-new`, is
+  hidden by `--only-flagged`, gets no YARA rule, and is marked as suppressed in
+  SARIF. The entry matches the exact content, so a modified file is reported again.
+- Keep the configuration file out of the scanned directory and review changes to
+  it, because an entry can hide a malicious file.
+
 ## Output formats
 
 | `-f` | output | notes |
@@ -152,7 +178,8 @@ Use the bundled composite action on a Linux runner after checkout and build.
 The action installs the scanner in a temporary environment with Python 3.12.
 Use a trusted revision for the action and its optional `config` input. The
 upload step needs `security-events: write`. To fail the scan step at a
-threshold, set the optional `fail-score` input.
+threshold, set the optional `fail-score` input. To fail only on regressions,
+pass a previous JSON Lines report as `baseline` and set `fail-on-new: 'true'`.
 
 ```yaml
 - uses: qusamulab/furoshiki@main
@@ -190,7 +217,7 @@ packers: UPX ×4
 - `--list-rules` lists every rule; `--explain FR002` describes one.
 
 Exit status: `0` scan finished, `1` a path was missing or a file could not be
-read, `2` `--fail-score` was reached (takes precedence over 1).
+read, `2` `--fail-score` or `--fail-on-new` was triggered (takes precedence over 1).
 
 With `-v`, the output also includes the sha256 and the section (PE) or LOAD
 segment (ELF) table. For PE it adds imphash, Rich header validity and whether

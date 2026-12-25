@@ -143,7 +143,9 @@ class BatchScan:
     baseline: Baseline | None = None
     counts: Counter[str] = field(default_factory=Counter, init=False)
     packers: Counter[str] = field(default_factory=Counter, init=False)
-    max_score: int = field(default=0, init=False)
+    max_score: int = field(default=0, init=False)  # allowed files do not count
+    max_new_score: int = field(default=-1, init=False)  # new or worse than the baseline
+    allowed: int = field(default=0, init=False)
     shown: int = field(default=0, init=False)
 
     @property
@@ -158,12 +160,16 @@ class BatchScan:
         if report is None:
             self.counts["unsupported"] += 1
             return None
-        if self.baseline:
-            self.baseline.compare(report)
+        worse = self.baseline is not None and self.baseline.compare(report)
         self.counts[report.verdict] += 1
         self.packers.update(report.packers)
-        self.max_score = max(self.max_score, report.score)
-        if self.only_flagged and report.verdict == "clean":
+        if report.allowed:
+            self.allowed += 1
+        else:
+            self.max_score = max(self.max_score, report.score)
+            if worse:
+                self.max_new_score = max(self.max_new_score, report.score)
+        if self.only_flagged and (report.verdict == "clean" or report.allowed):
             return None
         self.shown += 1
         return report

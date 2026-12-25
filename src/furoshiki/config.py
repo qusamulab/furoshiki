@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 import sys
-from dataclasses import dataclass
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import yaml
@@ -36,7 +37,7 @@ SCHEMA: dict[str, dict[str, type]] = {
         "rules": str,
     },
     "output": {"format": str, "lang": str},
-    "scoring": {"suspicious": int, "packed": int},
+    "scoring": {"suspicious": int, "packed": int, "disable": list},
 }
 
 
@@ -98,11 +99,21 @@ def load_rules(path: Path) -> tuple[CustomRule, ...]:
 
 
 @dataclass(frozen=True)
+class Allowed:
+    """A reviewed file, identified by content so that a changed file is reported again."""
+
+    sha256: str
+    reason: str
+
+
+@dataclass(frozen=True)
 class Policy:
     suspicious: int = SUSPICIOUS
     packed: int = PACKED
     rules: tuple[CustomRule, ...] = ()
     entropy_map: bool = False
+    disable: tuple[str, ...] = ()
+    allow: tuple[Allowed, ...] = ()
 
     def __post_init__(self):
         if (
@@ -114,7 +125,11 @@ class Policy:
 
     @property
     def catalog(self) -> dict[str, RuleInfo]:
+        """Every known rule, including disabled ones."""
         return RULES | {rule.info.id: rule.info for rule in self.rules}
+
+    def allowed_reason(self, sha256: str) -> str | None:
+        return next((entry.reason for entry in self.allow if entry.sha256 == sha256), None)
 
 
 DEFAULT_POLICY = Policy()
@@ -132,6 +147,40 @@ class Settings:
     lang: str = "en"
 
 
+def disabled_rules(ids: Iterable[object], policy: Policy) -> tuple[str, ...]:
+    """Normalize rule IDs. Reject unknown ones so that a typo cannot go unnoticed."""
+    known = policy.catalog
+    disabled = set()
+    for rid in ids:
+        if not isinstance(rid, str) or rid.strip().upper() not in known:
+            raise ValueError(f"cannot disable unknown rule {rid!r}")
+        disabled.add(rid.strip().upper())
+    return tuple(sorted(disabled))
+
+
+def _parse_allow(rows: object) -> tuple[Allowed, ...]:
+    if not isinstance(rows, list):
+        raise ValueError("allow must be a list of [[allow]] tables")
+    entries: dict[str, Allowed] = {}
+    for i, row in enumerate(rows, 1):
+        if not isinstance(row, dict) or set(row) != {"sha256", "reason"}:
+            raise ValueError(f"allow entry {i}: expected sha256 and reason")
+        digest, reason = row["sha256"], row["reason"]
+        if not isinstance(digest, str) or not re.fullmatch("[0-9a-fA-F]{64}", digest):
+            raise ValueError(f"allow entry {i}: sha256 must be 64 hexadecimal digits")
+        if (
+            not isinstance(reason, str)
+            or not reason.strip()
+            or not reason.isprintable()
+            or len(reason) > 200
+        ):
+            raise ValueError(f"allow entry {i}: reason must be 1 to 200 printable characters")
+        if digest.lower() in entries:
+            raise ValueError(f"allow entry {i}: duplicate sha256")
+        entries[digest.lower()] = Allowed(digest.lower(), reason.strip())
+    return tuple(entries.values())
+
+
 def _check_schema(doc: dict) -> None:
     for section, values in doc.items():
         if section not in SCHEMA or not isinstance(values, dict):
@@ -146,8 +195,11 @@ def load_config(path: Path | None) -> Settings:
         return Settings()
     with path.open("rb") as stream:
         doc = tomllib.load(stream)
+    allow = _parse_allow(doc.pop("allow", []))
     _check_schema(doc)
     scan = doc.get("scan", {})
+    scoring = doc.get("scoring", {})
+    disable = scoring.pop("disable", [])
     output = doc.get("output", {})
     exclude = scan.pop("exclude", [])
     if not all(isinstance(x, str) and x for x in exclude):
@@ -159,7 +211,6 @@ def load_config(path: Path | None) -> Settings:
     if output.get("format", "text") not in OUTPUT_FORMATS:
         raise ValueError("unknown output format")
     rules = load_rules(path.parent / scan.pop("rules")) if "rules" in scan else ()
-    policy = Policy(
-        **doc.get("scoring", {}), rules=rules, entropy_map=scan.pop("entropy_map", False)
-    )
+    policy = Policy(**scoring, rules=rules, entropy_map=scan.pop("entropy_map", False), allow=allow)
+    policy = replace(policy, disable=disabled_rules(disable, policy))
     return Settings(policy, exclude=tuple(exclude), **scan, **output)

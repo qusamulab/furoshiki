@@ -99,7 +99,7 @@ def _verbose_lines(r: Report, style: Style) -> list[str]:
         details = "  ".join(
             f"{k}={fmt_value(v)}"
             for k, v in r.details.items()
-            if k not in ("entropy_map", "change")  # shown above the findings
+            if k not in ("entropy_map", "change", "allowed")  # shown above the findings
         )
         lines.append(style.dim(f"   {details}"))
     if r.regions:
@@ -131,6 +131,8 @@ def render(
     )
     lines = [head]
 
+    if r.allowed:
+        lines.append(f"   {label('allowed', style.lang)}: {r.allowed}")
     if "change" in r.details:
         lines.append("   " + change_text(r.details["change"], r.score, style.lang))
     if "entropy_map" in r.details:
@@ -165,6 +167,8 @@ def render_summary(batch: BatchScan, missing: int, seconds: float, style: Style)
     for v in STATUSES:
         if counts.get(v):
             parts.append(style.verdict(f"{counts[v]} {label(v, style.lang)}", v))
+    if batch.allowed:
+        parts.append(style.dim(f"{batch.allowed} {label('allowed', style.lang)}"))
     if skipped:
         parts.append(
             style.dim(

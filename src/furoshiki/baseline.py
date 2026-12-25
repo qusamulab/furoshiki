@@ -34,10 +34,11 @@ class Baseline:
                 if row["verdict"] != "error":
                     self.previous[row["path"]] = (row["score"], row["verdict"], row["sha256"])
 
-    def compare(self, report: Report) -> None:
+    def compare(self, report: Report) -> bool:
+        """Record the change. Return True for a new path or a higher score."""
         old = self.previous.pop(report.path, None)
         if report.error:
-            return
+            return False
         if old is None:
             status = "new"
         elif old[1] != "clean" and report.verdict == "clean":
@@ -52,3 +53,4 @@ class Baseline:
             "previous": old[0] if old else None,
             "delta": report.score - old[0] if old else None,
         }
+        return old is None or report.score > old[0]

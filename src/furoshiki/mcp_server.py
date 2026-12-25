@@ -82,6 +82,7 @@ def _scan_tree(
         "files_read": read,
         "truncated": truncated,
         "counts": {status: batch.counts[status] for status in (*STATUSES, "unsupported")},
+        "allowed": batch.allowed,
         "reports": [_summary(r) for r in reports],
     }
 
@@ -142,7 +143,8 @@ def create_server(roots: list[Path] | None = None, settings: Settings | None = N
         """Scan every PE / ELF / Mach-O / APK file in a directory.
 
         Unsupported files are skipped. By default only suspicious / packed
-        files are returned (set only_flagged=false for all). max_files caps
+        files that are not on the allow list are returned (set
+        only_flagged=false for all). max_files caps
         how many files are read (hard limit 2000).
         """
         root = resolve(path)
@@ -160,7 +162,13 @@ def create_server(roots: list[Path] | None = None, settings: Settings | None = N
         """
         if format is not None and format not in FORMAT_NAMES:
             raise ToolError(f"format must be one of: {', '.join(FORMAT_NAMES)}")
-        return {"rules": [asdict(r) for r in catalog.values() if format in (None, r.format)]}
+        return {
+            "rules": [
+                asdict(r) | ({"disabled": True} if r.id in policy.disable else {})
+                for r in catalog.values()
+                if format in (None, r.format)
+            ]
+        }
 
     @server.tool(annotations=READ_ONLY)
     def explain_rule(rule_id: str) -> dict:

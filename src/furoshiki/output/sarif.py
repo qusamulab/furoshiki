@@ -45,7 +45,7 @@ def render(reports: list[Report], *, policy: Policy = DEFAULT_POLICY) -> str:
                     # A finding can score less than its rule, so prefer the catalog.
                     "properties": {"points": info.points if info else f.score},
                 }
-            results.append({
+            result = {
                 "ruleId": f.rule_id,
                 "ruleIndex": positions[f.rule_id],
                 "level": level,
@@ -60,7 +60,10 @@ def render(reports: list[Report], *, policy: Policy = DEFAULT_POLICY) -> str:
                 "properties": {"format": r.format, "fileScore": r.score,
                                "verdict": r.verdict, "packers": r.packers,
                                "sha256": r.sha256},
-            })
+            }
+            if r.allowed:
+                result["suppressions"] = [{"kind": "external", "justification": r.allowed}]
+            results.append(result)
     doc = {
         "$schema": SCHEMA,
         "version": "2.1.0",
