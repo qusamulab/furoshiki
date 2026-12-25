@@ -27,6 +27,7 @@ LABELS = {
     "program_headers": "Program headers", "section_headers": "Section headers",
     "entries": "ZIP entries", "dex_classes": "Classes per DEX", "native_libs": "Native libraries",
     "assets": "Assets", "allowed": "Allowed",
+    "load_commands": "Load commands", "load_command_bytes": "Load command bytes",
     "bundler": "Installer / bundler",
 }
 HIDDEN = {"bits", "machine", "entropy_map"}  # already shown in "Type"

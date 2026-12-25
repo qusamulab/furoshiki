@@ -5,6 +5,8 @@ exact file (sha256) or, more loosely, files that share its packer shape:
 
 * PE:  entry-point bytes AND (same imphash OR same set of section names)
 * ELF: entry-point bytes AND same number of program headers
+* Mach-O: for a thin binary with an identified packer, the stub's entry-point bytes
+  AND the same number and size of load commands
 * APK: sha256 only (APK contents are compressed, so byte patterns do not help)
 
 The loose conditions are meant for hunting related samples built with the
@@ -69,8 +71,9 @@ def mask_operands(code: bytes) -> list[int | None]:
     return out
 
 
-def _hex(h: str) -> str:
-    masked = mask_operands(bytes.fromhex(h))
+def _hex(h: str, x86: bool = True) -> str:
+    code = bytes.fromhex(h)
+    masked = mask_operands(code) if x86 else list(code)
     return "{ " + " ".join("??" if b is None else f"{b:02X}" for b in masked) + " }"
 
 
@@ -100,6 +103,9 @@ HEADS = {
     "macho": "true",
 }
 
+X86 = {"x86", "x86_64", "x86_64h"}
+LITTLE_ENDIAN = X86 | {"arm", "arm64", "arm64e"}
+
 
 def _pe_shape(r: Report) -> str | None:
     """Same imphash or same section names."""
@@ -113,8 +119,35 @@ def _pe_shape(r: Report) -> str | None:
     return f"({' or '.join(shape)})" if shape else None
 
 
+def _macho_shape(r: Report) -> str | None:
+    """YARA's macho module is optional, so read the little-endian header directly.
+
+    The entry point cannot be located that way. ``$ep`` may match anywhere, which is
+    only specific enough for a packer stub, not for ordinary compiler output.
+    """
+    d = r.details
+    if d.get("universal") or not r.packers or not set(d["architectures"]) & LITTLE_ENDIAN:
+        return None
+    return (
+        f"($ep and uint32(16) == {d['load_commands'][0]}"
+        f" and uint32(20) == {d['load_command_bytes'][0]})"
+    )
+
+
+def _entry_string(r: Report) -> str | None:
+    """Entry-point pattern of a file with a single entry point."""
+    ep = r.details.get("entry_bytes")
+    if r.format != "macho":
+        return _hex(ep) if ep else None
+    if len(ep) != 1 or not ep[0]:
+        return None
+    return _hex(ep[0], x86=r.details["architectures"][0] in X86)
+
+
 def _packer_shape(r: Report) -> str | None:
     """Condition matching files wrapped the same way, on top of the entry-point bytes."""
+    if r.format == "macho":
+        return _macho_shape(r)
     if r.format == "pe":
         shape = _pe_shape(r)
         return f"($ep at pe.entry_point and {shape})" if shape else None
@@ -128,10 +161,10 @@ def _rule(r: Report) -> str | None:
         return None
     conditions = [f'hash.sha256(0, filesize) == "{r.sha256}"']
     strings: list[str] = []
-    ep = r.details.get("entry_bytes")
+    ep = _entry_string(r)
     shape = _packer_shape(r) if ep else None
     if shape:
-        strings = ["    strings:", f"        $ep = {_hex(ep)}"]
+        strings = ["    strings:", f"        $ep = {ep}"]
         conditions.append(shape)
     return "\n".join([
         f"rule {_name(r)}", "{",

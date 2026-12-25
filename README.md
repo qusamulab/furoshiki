@@ -165,7 +165,9 @@ reason = "In-house installer, reviewed 2026-12"
 
 - **PE:** entry-point bytes, plus either the same imphash or the same set of section names
 - **ELF:** entry-point bytes, plus the same number of program headers
-- **APK and Mach-O:** exact SHA-256 only
+- **Mach-O:** for a thin binary with an identified packer, the stub's entry-point
+  bytes plus the same number and size of load commands. Otherwise exact SHA-256 only
+- **APK:** exact SHA-256 only
 
 Entry-point operands that change between builds (`call` / `jmp` targets,
 immediates, RIP-relative and displacement operands) are replaced with `??`.
@@ -437,17 +439,25 @@ APK parsing caps every read (64 MiB per DEX, 32 MiB per native library,
 | ID | Check | Points |
 |----|-------|--------|
 | FR301 | Active encryption load command | 30 |
+| FR302 | UPX marker (`UPX!` in header or trailer) | 40 |
 | FR310 | High-entropy executable segment | 25 |
 | FR320 | Writable and executable segment | 15 |
+| FR321 | Executable segment with no file data (unpack target) | 20 |
+| FR330 | Entry point outside every executable segment | 25 |
+| FR331 | Entry point in a writable segment | 20 |
+| FR340 | Executable that names no dynamic linker or library | 15 |
+| FR350 | Executable segment with a non-standard name | 5 |
 
 Each rule counts once across all slices. Store encryption can be legitimate.
+FR330, FR331 and FR340 only apply to executables, not to libraries.
 
 ## Limitations
 
 - These are static heuristics, so expect some false positives and misses.
   Installers, signed files and files with many compressed resources tend
   to score higher. `sstrip`-ed ELF binaries trigger FR102.
-- Mach-O analysis covers segment metadata and encryption commands. iOS IPA
+- Mach-O analysis covers load commands, segments and the entry point. UPX is the
+  only Mach-O packer identified by name. iOS IPA
   has no dedicated parser.
 - APK protector detection relies on public file and class names plus generic
   shape checks. It has been validated on clean F-Droid apps and synthetic
