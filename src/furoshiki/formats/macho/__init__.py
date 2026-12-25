@@ -8,7 +8,7 @@ from .. import bundlers
 from ..base import FormatResult
 from .model import Slice
 from .parser import FAT, THIN, magic, parse
-from .rules import MACHO_RULES
+from .rules import evaluate
 
 
 class _MachO:
@@ -21,7 +21,7 @@ class _MachO:
         universal = magic(data) in FAT
         return FormatResult(
             hashlib.sha256(data).hexdigest(),
-            [f for rule in MACHO_RULES for f in rule(slices)],
+            evaluate(slices),
             [
                 g.to_region(f"{s.architecture}:" if universal else "")
                 for s in slices
@@ -45,4 +45,4 @@ class _MachO:
 
 MACHO = _MachO()
 
-__all__ = ["MACHO", "Slice", "parse"]
+__all__ = ["FAT", "MACHO", "THIN", "Slice", "evaluate", "magic", "parse"]

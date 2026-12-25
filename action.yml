@@ -1,5 +1,5 @@
 name: Furoshiki static scan
-description: Check PE, ELF, APK and Mach-O files for packing and obfuscation
+description: Check PE, ELF, Mach-O, APK and IPA files for packing and obfuscation
 inputs:
   path:
     description: File or directory to scan recursively

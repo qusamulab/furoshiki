@@ -7,7 +7,7 @@ exact file (sha256) or, more loosely, files that share its packer shape:
 * ELF: entry-point bytes AND same number of program headers
 * Mach-O: for a thin binary with an identified packer, the stub's entry-point bytes
   AND the same number and size of load commands
-* APK: sha256 only (APK contents are compressed, so byte patterns do not help)
+* APK and IPA: sha256 only (the contents are compressed, so byte patterns do not help)
 
 The loose conditions are meant for hunting related samples built with the
 same packer configuration; review hits before acting on them.
@@ -100,6 +100,7 @@ HEADS = {
     "pe": "uint16(0) == 0x5A4D",
     "elf": "uint32(0) == 0x464C457F",
     "apk": "uint32(0) == 0x04034B50",
+    "ipa": "uint32(0) == 0x04034B50",
     "macho": "true",
 }
 

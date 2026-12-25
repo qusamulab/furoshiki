@@ -77,6 +77,8 @@ def kind(r: Report) -> str:
         return f"ELF {d.get('machine', '?')}"
     if r.format == "apk":
         return "APK"
+    if r.format == "ipa":
+        return f"IPA {', '.join(d['architectures'])}".rstrip()
     if r.format == "macho":
         return "Mach-O " + ", ".join(d["architectures"])
     return r.format.upper()
@@ -172,7 +174,9 @@ def render_summary(batch: BatchScan, missing: int, seconds: float, style: Style)
     if skipped:
         parts.append(
             style.dim(
-                f"{skipped} 件をスキップ" if ja else f"{skipped} skipped (not PE/ELF/APK/Mach-O)"
+                f"{skipped} 件をスキップ"
+                if ja
+                else f"{skipped} skipped (not PE/ELF/Mach-O/APK/IPA)"
             )
         )
     if missing:

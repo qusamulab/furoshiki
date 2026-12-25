@@ -34,7 +34,7 @@ class Region:
 @dataclass
 class Report:
     path: str
-    format: str  # "pe" | "elf" | "apk" | "macho"
+    format: str  # "pe" | "elf" | "apk" | "macho" | "ipa"
     sha256: str
     score: int
     verdict: str

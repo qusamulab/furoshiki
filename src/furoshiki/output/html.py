@@ -27,6 +27,9 @@ LABELS = {
     "program_headers": "Program headers", "section_headers": "Section headers",
     "entries": "ZIP entries", "dex_classes": "Classes per DEX", "native_libs": "Native libraries",
     "assets": "Assets", "allowed": "Allowed",
+    "app": "App", "bundle_id": "Bundle ID", "executable": "Main executable",
+    "embedded_binaries": "Embedded binaries", "app_store_encryption": "App Store encryption",
+    "not_read": "Entries over size limits",
     "load_commands": "Load commands", "load_command_bytes": "Load command bytes",
     "bundler": "Installer / bundler",
 }

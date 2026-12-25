@@ -5,8 +5,8 @@ same way, hiding what is inside. **furoshiki** looks at how a file is wrapped
 and tells you whether its contents are being hidden, without ever unwrapping it.
 
 It is a static packer / obfuscation detector for **Windows PE**,
-**Linux ELF**, **macOS Mach-O** (thin and universal) and **Android APK**
-files. It never executes, loads or installs a sample. Optional archive
+**Linux ELF**, **macOS Mach-O** (thin and universal), **Android APK**
+and **iOS IPA** files. It never executes, loads or installs a sample. Optional archive
 scans read members in memory.
 
 ## Usage
@@ -66,12 +66,12 @@ uv run furoshiki --web --port 8765 --lang ja --entropy-map
 ### Archives
 
 `--archives` enables one level of ZIP (stored or deflated), TAR and gzip TAR.
-Members are analyzed in memory and labeled `archive!/member`. APKs are analyzed
-as applications first. Embedded archives are not traversed. Links are skipped.
+Members are analyzed in memory and labeled `archive!/member`. APKs and IPAs are
+analyzed as applications first. Embedded archives are not traversed. Links are skipped.
 Invalid paths, duplicate names, encrypted ZIP members and exceeded limits
 produce an error for the archive. Limits are 512 entries, 32 MiB per member
 and 128 MiB in total, including expanded TAR data for gzip. Regular input
-files are capped at 256 MiB. APK parsing uses its own entry and read budgets.
+files are capped at 256 MiB. APK and IPA parsing use their own entry and read budgets.
 
 ### Local web interface
 
@@ -112,7 +112,7 @@ Rules are relative to the TOML file. You can also use `--rules rules.yml`
 directly. YAML accepts a list of up to 128 rules. Each rule matches one
 literal UTF-8 `text` or `hex` byte pattern (1–4096 bytes) once per file,
 and contributes 1–100 points. Use unique uppercase IDs and a format of
-`pe`, `elf`, `macho` or `apk`. Configured rules appear in `--list-rules`
+`pe`, `elf`, `macho`, `apk` or `ipa`. Configured rules appear in `--list-rules`
 and `--explain`. No scripts or expressions are evaluated.
 
 ```yaml
@@ -167,7 +167,7 @@ reason = "In-house installer, reviewed 2026-12"
 - **ELF:** entry-point bytes, plus the same number of program headers
 - **Mach-O:** for a thin binary with an identified packer, the stub's entry-point
   bytes plus the same number and size of load commands. Otherwise exact SHA-256 only
-- **APK:** exact SHA-256 only
+- **APK and IPA:** exact SHA-256 only
 
 Entry-point operands that change between builds (`call` / `jmp` targets,
 immediates, RIP-relative and displacement operands) are replaced with `??`.
@@ -195,7 +195,7 @@ pass a previous JSON Lines report as `baseline` and set `fail-on-new: 'true'`.
     sarif_file: furoshiki.sarif
 ```
 
-Files that are not PE, ELF, Mach-O or APK are skipped and counted in the summary.
+Files that are not PE, ELF, Mach-O, APK or IPA are skipped and counted in the summary.
 
 Example output (colour and score bars appear when writing to a terminal):
 
@@ -207,7 +207,7 @@ PACKED     100 ██████████  pe/cli-64.upx.exe  · PE 64-bit �
    ...
 CLEAN        0 ░░░░░░░░░░  pe/cli-64.exe  · PE 64-bit
 ────────────────────────────────────────────────────────────
-9 files in 0.1s · 4 packed · 4 clean · 1 skipped (not PE/ELF/APK/Mach-O)
+9 files in 0.1s · 4 packed · 4 clean · 1 skipped (not PE/ELF/Mach-O/APK/IPA)
 packers: UPX ×4
 ```
 
@@ -316,8 +316,10 @@ often delivered with the same tools.
 file ─► formats.detect() ─┬─ PE  ─► parser ─► PEInfo  ─► rules (FR0xx) ─┐
        (magic bytes)      ├─ ELF ─► parser ─► ElfInfo ─► rules (FR1xx) ─┼─► FormatResult ─► Report
                           ├─ Mach-O ► parser ► Slice[] ► rules (FR3xx) ─┤
-                          └─ APK ─► parser ─► ApkInfo ─► rules (FR2xx) ─┘    (score, verdict)
-                                                  └─ lib/*.so go through the ELF format
+                          ├─ APK ─► parser ─► ApkInfo ─► rules (FR2xx) ─┤    (score, verdict)
+                          │                       └─ lib/*.so go through the ELF format
+                          └─ IPA ─► parser ─► IpaInfo ─► rules (FR4xx) ─┘
+                                                  └─ binaries go through the Mach-O rules
 ```
 
 ```
@@ -343,7 +345,9 @@ src/furoshiki/
     ├── pe/           # parser (pefile), model, rules, signatures, rich (Rich header)
     ├── elf/          # dependency-free parser (32/64-bit, LE/BE), model, rules
     ├── macho/        # thin and universal parser, slice model, rules
-    └── apk/          # ZIP parser (size-capped), model, dex, rules, signatures
+    ├── zipfiles.py   # bounded ZIP reads shared by apk/ and ipa/
+    ├── apk/          # ZIP parser (size-capped), model, dex, rules, signatures
+    └── ipa/          # ZIP parser (size-capped), model, rules
 ```
 
 Each format package exposes one object with `matches(data)` and
@@ -454,14 +458,33 @@ APK parsing caps every read (64 MiB per DEX, 32 MiB per native library,
 Each rule counts once across all slices. Store encryption can be legitimate.
 FR330, FR331 and FR340 only apply to executables, not to libraries.
 
+### IPA (FR4xx)
+
+The main executable also goes through the Mach-O rules above, with full points.
+
+| ID | Check | Points |
+|----|-------|--------|
+| FR401 | Main executable missing or not a valid Mach-O | 35 |
+| FR410 | Framework, library or extension that the Mach-O rules score as packed | 20 |
+| FR420 | Encrypted-looking resources (entropy >= 7.9, not a known compressed format) | 15 |
+
+App Store packages contain encrypted code. When the package has the matching
+`SC_Info` metadata, FR301 and FR310 are not reported for it and
+`details.app_store_encryption` is set. Encrypted code cannot be inspected, so a
+clean verdict says little about such an app.
+
+IPA parsing reads at most 256 MiB in total, 128 MiB per binary and 1 MiB per
+resource. `details.not_read` counts entries over these limits.
+
 ## Limitations
 
 - These are static heuristics, so expect some false positives and misses.
   Installers, signed files and files with many compressed resources tend
   to score higher. `sstrip`-ed ELF binaries trigger FR102.
 - Mach-O analysis covers load commands, segments and the entry point. UPX is the
-  only Mach-O packer identified by name. iOS IPA
-  has no dedicated parser.
+  only Mach-O packer identified by name.
+- IPA support has only been tested on synthetic packages. No iOS protector is
+  identified by name.
 - APK protector detection relies on public file and class names plus generic
   shape checks. It has been validated on clean F-Droid apps and synthetic
   protector layouts, not on real protected APKs.

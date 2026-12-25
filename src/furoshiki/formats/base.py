@@ -14,6 +14,7 @@ from ..report import Finding, Region
 
 # Thresholds shared by all formats
 HIGH_ENTROPY = 7.2
+OPAQUE_ENTROPY = 7.9  # encrypted payloads sit very close to 8.0
 MIN_REGION_SIZE = 512
 ENTRY_BYTES = 16  # reported at the entry point, used for YARA rule generation
 

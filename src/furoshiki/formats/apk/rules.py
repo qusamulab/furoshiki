@@ -8,6 +8,7 @@ from pathlib import PurePosixPath
 from ...catalog import finding
 from ...errors import UnsupportedFormatError
 from ...report import PACKED, Finding, packer_names, score
+from ..base import OPAQUE_ENTROPY
 from ..elf import ELF
 from . import signatures as sig
 from .dex import DEX_MAGIC
@@ -15,7 +16,6 @@ from .model import ApkEntry, ApkInfo
 
 ApkRule = Callable[[ApkInfo], list[Finding]]
 
-OPAQUE_ENTROPY = 7.9  # encrypted payloads sit very close to 8.0
 OPAQUE_MIN_SIZE = 32 * 1024
 STUB_MAX_CLASSES = 10
 STUB_PAYLOAD_MIN = 100 * 1024

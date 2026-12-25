@@ -127,3 +127,7 @@ MACHO_RULES: list[MachORule] = [
     no_dynamic_linking,
     nonstandard_segment_names,
 ]
+
+
+def evaluate(slices: list[Slice]) -> list[Finding]:
+    return [f for rule in MACHO_RULES for f in rule(slices)]

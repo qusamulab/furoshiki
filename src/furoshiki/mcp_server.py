@@ -30,7 +30,7 @@ from .analyzer import analyze_file, read_file
 from .baseline import compare_reports
 from .config import Policy, Settings, load_config
 from .errors import UnsupportedFormatError
-from .formats import FORMAT_NAMES, detect
+from .formats import FORMAT_NAMES, SUPPORTED, detect
 from .output import yara
 from .report import STATUSES, Report
 from .scan import BatchScan, ScanOptions, directory_files, scan_data, scan_paths
@@ -41,8 +41,8 @@ READ_ONLY = ToolAnnotations(
 )
 
 INSTRUCTIONS = """\
-furoshiki statically detects packers and obfuscators in PE, ELF, Mach-O
-and APK files. It only reads files and never executes them.
+furoshiki statically detects packers and obfuscators in PE, ELF, Mach-O,
+APK and IPA files. It only reads files and never executes them.
 
 Scores add up to 100: 0-{last_clean} clean, {suspicious}-{last_suspicious} suspicious,
 {packed}+ packed. Packing is common in malware but also used by legitimate
@@ -154,13 +154,13 @@ def create_server(roots: list[Path] | None = None, settings: Settings | None = N
         try:
             return analyze_file(p, policy=active_policy(entropy_map))
         except UnsupportedFormatError as e:
-            raise ToolError(f"{p}: unsupported format (expected PE, ELF, Mach-O or APK)") from e
+            raise ToolError(f"{p}: unsupported format (expected {SUPPORTED})") from e
         except (OSError, ValueError) as e:
             raise ToolError(f"{p}: {e}") from e
 
     @server.tool(annotations=READ_ONLY)
     def scan_file(path: str, entropy_map: bool | None = None, archives: bool | None = None) -> dict:
-        """Scan one PE, ELF, Mach-O or APK file for packers / obfuscation.
+        """Scan one PE, ELF, Mach-O, APK or IPA file for packers / obfuscation.
 
         Set entropy_map=true for the byte distribution across the file.
         Returns score (0-100), verdict (clean / suspicious / packed), identified
@@ -185,7 +185,7 @@ def create_server(roots: list[Path] | None = None, settings: Settings | None = N
     def scan_directory(
         path: str, recursive: bool | None = None, only_flagged: bool = True, max_files: int = 200
     ) -> dict:
-        """Scan every PE / ELF / Mach-O / APK file in a directory.
+        """Scan every PE / ELF / Mach-O / APK / IPA file in a directory.
 
         Unsupported files are skipped. By default only suspicious / packed
         files that are not on the allow list are returned (set
@@ -244,7 +244,7 @@ def create_server(roots: list[Path] | None = None, settings: Settings | None = N
     def list_rules(format: str | None = None) -> dict:
         """List furoshiki's detection rules (id, format, points, check).
 
-        format: optional filter, one of "pe", "elf", "macho", "apk".
+        format: optional filter, one of "pe", "elf", "macho", "apk", "ipa".
         """
         if format is not None and format not in FORMAT_NAMES:
             raise ToolError(f"format must be one of: {', '.join(FORMAT_NAMES)}")

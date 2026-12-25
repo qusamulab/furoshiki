@@ -43,7 +43,7 @@ examples:
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         prog="furoshiki",
-        description="Static packer / obfuscation detector for PE, ELF, Mach-O and APK files. "
+        description="Static packer / obfuscation detector for PE, ELF, Mach-O, APK and IPA files. "
         "Reads files only; never executes them.",
         epilog=EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,

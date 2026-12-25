@@ -105,6 +105,11 @@ RULES: dict[str, RuleInfo] = {r.id: r for r in [
     RuleInfo("FR331", "macho", 20, "Entry point in a writable segment"),
     RuleInfo("FR340", "macho", 15, "Executable that names no dynamic linker or library"),
     RuleInfo("FR350", "macho", 5, "Executable segment with a non-standard name"),
+    RuleInfo("FR401", "ipa", 35, "Main executable missing or not a valid Mach-O"),
+    RuleInfo("FR410", "ipa", 20,
+             "Framework, library or extension that the Mach-O rules score as packed"),
+    RuleInfo("FR420", "ipa", 15,
+             "Encrypted-looking resources (entropy >= 7.9, not a known compressed format)"),
 ]}
 
 

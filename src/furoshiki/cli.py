@@ -13,7 +13,7 @@ from typing import TextIO
 from .arguments import build_parser, parse_arguments, resolve_options
 from .baseline import Baseline
 from .config import DEFAULT_POLICY, Policy
-from .formats import FORMAT_NAMES
+from .formats import FORMAT_NAMES, SUPPORTED
 from .output import DOCUMENT, render_document, render_line
 from .output.labels import label
 from .output.text import Style, render_summary
@@ -233,7 +233,7 @@ def _run_scan(
     single_file = len(args.paths) == 1 and len(files) == 1 and not Path(args.paths[0]).is_dir()
     if single_file and batch.counts["unsupported"]:
         print(
-            f"furoshiki: {files[0]}: unsupported format (expected PE, ELF, Mach-O or APK)",
+            f"furoshiki: {files[0]}: unsupported format (expected {SUPPORTED})",
             file=sys.stderr,
         )
     if document:
