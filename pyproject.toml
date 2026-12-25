@@ -1,7 +1,7 @@
 [project]
 name = "furoshiki"
 version = "0.1.0"
-description = "Static packer / obfuscation detector for PE, ELF, Mach-O and APK files"
+description = "Static packer / obfuscation detector for PE, ELF, Mach-O, APK and IPA files"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [

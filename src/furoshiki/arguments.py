@@ -6,7 +6,14 @@ from pathlib import Path
 
 from . import __version__
 from .baseline import Baseline
-from .config import LANGUAGES, MAX_JOBS, OUTPUT_FORMATS, load_config, load_rules
+from .config import (
+    LANGUAGES,
+    MAX_JOBS,
+    OUTPUT_FORMATS,
+    disabled_rules,
+    load_config,
+    load_rules,
+)
 from .report import PACKED, SUSPICIOUS
 from .scan import ScanOptions
 
@@ -18,7 +25,7 @@ verdicts:
 exit status:
   0  scan finished
   1  a path was missing or a file could not be read
-  2  --fail-score was reached (takes precedence over 1)
+  2  --fail-score or --fail-on-new was triggered (takes precedence over 1)
 
 examples:
   furoshiki suspicious.exe              scan one file
@@ -27,6 +34,8 @@ examples:
   furoshiki -r dist/ -f html -o report.html
                                         write a shareable HTML report
   furoshiki -r dist/ --fail-score 60    fail a CI job if anything looks packed
+  furoshiki -r dist/ --baseline old.jsonl --fail-on-new
+                                        fail only if something got worse
   furoshiki --explain FR002             what does a rule check?
 """
 
@@ -34,7 +43,7 @@ examples:
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(
         prog="furoshiki",
-        description="Static packer / obfuscation detector for PE, ELF, Mach-O and APK files. "
+        description="Static packer / obfuscation detector for PE, ELF, Mach-O, APK and IPA files. "
         "Reads files only; never executes them.",
         epilog=EPILOG,
         formatter_class=argparse.RawDescriptionHelpFormatter,
@@ -49,6 +58,13 @@ def build_parser() -> argparse.ArgumentParser:
     scan.add_argument("-j", "--jobs", type=int, help=f"parallel workers (1-{MAX_JOBS})")
     scan.add_argument("--exclude", action="append", default=[], help="exclude a glob (repeatable)")
     scan.add_argument("--rules", type=Path, help="trusted YAML rules file")
+    scan.add_argument(
+        "--disable",
+        action="append",
+        default=[],
+        metavar="RULE",
+        help="ignore a rule, e.g. FR051 (repeatable)",
+    )
     scan.add_argument("--baseline", type=Path, help="compare with a previous JSON Lines report")
     scan.add_argument(
         "--archives",
@@ -76,6 +92,12 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         metavar="N",
         help="exit 2 if any file scores >= N (for CI / pipelines)",
+    )
+    scan.add_argument(
+        "--fail-on-new",
+        action="store_true",
+        help="with --baseline: exit 2 only for flagged files that are new or score higher "
+        "(combine with --fail-score to set the threshold)",
     )
 
     out = ap.add_argument_group("output")
@@ -142,6 +164,9 @@ def resolve_options(
             policy = replace(policy, rules=load_rules(args.rules))
         if args.entropy_map is not None:
             policy = replace(policy, entropy_map=args.entropy_map)
+        if args.disable:
+            disable = disabled_rules([*policy.disable, *args.disable], policy)
+            policy = replace(policy, disable=disable)
         baseline = Baseline(args.baseline) if args.baseline else None
     except (ValueError, OSError) as exc:
         ap.error(str(exc))
@@ -150,6 +175,8 @@ def resolve_options(
             setattr(args, key, getattr(settings, key))
     if not 1 <= args.jobs <= MAX_JOBS:
         ap.error(f"--jobs must be between 1 and {MAX_JOBS}")
+    if args.fail_on_new and not baseline:
+        ap.error("--fail-on-new needs --baseline")
     if not 0 <= args.port <= 65535:
         ap.error("invalid port")
     cache_dir = args.cache_dir or (Path.home() / ".cache" / "furoshiki" if args.cache else None)

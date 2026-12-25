@@ -26,7 +26,12 @@ LABELS = {
     "entry_bytes": "Entry-point bytes", "machine": "Machine", "interp": "Interpreter",
     "program_headers": "Program headers", "section_headers": "Section headers",
     "entries": "ZIP entries", "dex_classes": "Classes per DEX", "native_libs": "Native libraries",
-    "assets": "Assets",
+    "assets": "Assets", "allowed": "Allowed",
+    "app": "App", "bundle_id": "Bundle ID", "executable": "Main executable",
+    "embedded_binaries": "Embedded binaries", "app_store_encryption": "App Store encryption",
+    "not_read": "Entries over size limits",
+    "load_commands": "Load commands", "load_command_bytes": "Load command bytes",
+    "bundler": "Installer / bundler",
 }
 HIDDEN = {"bits", "machine", "entropy_map"}  # already shown in "Type"
 
@@ -72,8 +77,12 @@ def _profile(values: list[float], lang: str) -> str:
             '<span>50%</span><span>100%</span></div>')
 
 
-def _packers(r: Report) -> str:
-    return "".join(f'<span class="chip packer">{_e(p)}</span>' for p in r.packers)
+def _chips(r: Report, lang: str) -> str:
+    chips = [f'<span class="chip packer">{_e(p)}</span>' for p in r.packers]
+    chips += [f'<span class="chip">{_e(b)}</span>' for b in r.bundlers]
+    if r.allowed:
+        chips.append(f'<span class="chip" title="{_e(r.allowed)}">{label("allowed", lang)}</span>')
+    return "".join(chips)
 
 
 def _thead(lang: str, *columns: tuple[str, str]) -> str:
@@ -98,7 +107,7 @@ def _overview(rows: list[tuple[int, Report]], lang: str) -> str:
             f"<td>{_meter(r.score, v)}</td>"
             f'<td class="path mono"><a href="#file-{i}">{_e(r.path)}</a></td>'
             f'<td class="hide-sm">{"" if r.error else _e(kind(r))}</td>'
-            f"<td>{_packers(r) or '<span class=muted>—</span>'}</td>"
+            f"<td>{_chips(r, lang) or '<span class=muted>—</span>'}</td>"
             f'<td class="num hide-sm">{len(r.findings)}</td></tr>')
     out.append("</tbody></table></div>")
     return "".join(out)
@@ -172,7 +181,7 @@ def _card(i: int, r: Report, lang: str, catalog: dict[str, RuleInfo]) -> str:
     return (
         f'<details class="card v v-{v}" id="file-{i}"{opened}>'
         f'<summary><span class="badge b-{v}">{label(v, lang)}</span>{_meter(r.score, v)}'
-        f'<span class="path mono">{_e(r.path)}</span>{_packers(r)}</summary>'
+        f'<span class="path mono">{_e(r.path)}</span>{_chips(r, lang)}</summary>'
         f'<div class="body">{body}</div></details>')
 
 

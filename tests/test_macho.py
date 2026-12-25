@@ -9,33 +9,8 @@ from furoshiki import UnsupportedFormatError, analyze_bytes
 from furoshiki.output import html
 from furoshiki.output import yara as writer
 
+from builders.macho import DSYM, EXECUTE, image
 from helpers import ids
-
-
-def image(cpu=0x100000C, endian="<", wide=True, hot=False):
-    header = 32 if wide else 28
-    cmd = 72 if wide else 56
-    body = bytes(range(256)) * 4 if hot else bytes(1024)
-    magic = 0xFEEDFACF if wide else 0xFEEDFACE
-    flags = 7 if hot else 5
-    prefix = struct.pack(endian + "7I", magic, cpu, 0, 2, 2, cmd + 24, 0).ljust(header, b"\0")
-    start = header + cmd + 24
-    segment = struct.pack(
-        endian + ("II16s4Q4I" if wide else "II16s8I"),
-        25 if wide else 1,
-        cmd,
-        b"__TEXT",
-        4096,
-        1024,
-        start,
-        1024,
-        7,
-        flags,
-        0,
-        0,
-    )
-    crypt = struct.pack(endian + "6I", 44, 24, start, 1024, int(hot), 0)
-    return prefix + segment + crypt + body
 
 
 @pytest.mark.parametrize("wide", [True, False])
@@ -85,3 +60,65 @@ def test_arm64_variants_preserve_subtype_without_feature_flags():
     for subtype, name in [(0x80000002, "arm64e"), (0x8000000C, "arm64e.x1")]:
         struct.pack_into("<I", data, 8, subtype)
         assert analyze_bytes(bytes(data)).details["architectures"] == [name]
+
+
+def program(**kwargs) -> bytes:
+    return image(file_type=EXECUTE, **{"dynamic": True, "main": 600, **kwargs})
+
+
+@pytest.mark.parametrize(
+    "data,expected",
+    [
+        (program(), set()),
+        (program(main=None, thread=0x1000 + 600), set()),
+        (program(cpu=0x1000007, main=None, thread=0x1000 + 600), set()),
+        (program(endian=">", main=None, thread=0x1000 + 600), set()),
+        (program(dynamic=False), {"FR340"}),
+        (program(main=10**6), {"FR330"}),
+        (program(main=2**64 - 1), {"FR330"}),
+        (program(main=None, thread=0), {"FR330"}),
+        (program(prot=3), {"FR330", "FR331"}),
+        (program(prot=7), {"FR320", "FR331"}),
+        (program(body=b"UPX!" + bytes(1020)), {"FR302"}),
+        (program(body=bytes(9000) + b"UPX!" + bytes(32)), {"FR302"}),
+        (program(body=bytes(9000) + b"UPX!" + bytes(9000)), set()),
+        (image(name=b"__vmp0"), {"FR350"}),
+        (image(name=b"__CUSTOM", prot=3), set()),
+        (image(body=b"", vsize=0x8000), {"FR321"}),
+        (image(body=b"", vsize=0x8000, file_type=DSYM), set()),
+    ],
+)
+def test_rules(data, expected):
+    assert ids(analyze_bytes(data)) == expected
+
+
+def test_entry_bytes_and_unknown_thread_state():
+    code = bytes(range(1, 65))
+    data = program(body=code + bytes(1000))
+    offset = data.index(code)
+    report = analyze_bytes(program(body=code + bytes(1000), main=offset))
+    assert report.details["entry_bytes"] == [code[:16].hex()]
+    assert report.details["load_commands"] == [4]
+    odd = bytearray(program(main=None, thread=0))
+    struct.pack_into("<I", odd, odd.index(struct.pack("<2I", 5, 288)) + 8, 99)
+    report = analyze_bytes(bytes(odd))
+    assert not report.findings and report.details["entry_bytes"] == [None]
+
+
+def test_yara_hunts_for_the_same_stub():
+    stub = bytes.fromhex("e2030091bf000094fe0f1ff8e20fbfa9")
+
+    def packed(payload: bytes, **kwargs) -> bytes:
+        body = b"UPX!" + payload + stub
+        start = len(program(body=b"", dynamic=False))
+        entry = start + 4 + len(payload)
+        return program(body=body, main=entry, dynamic=False, **kwargs)
+
+    first, second = packed(bytes(range(256)) * 8), packed(bytes(range(256)) * 16 + b"x")
+    report = analyze_bytes(first)
+    assert report.packers == ["UPX"] and report.verdict == "packed"
+    rules = yara.compile(source=writer.render([report]))
+    assert rules.match(data=first) and rules.match(data=second)
+    assert not rules.match(data=program(body=bytes(500) + stub))
+    # Without a known packer the entry point is ordinary code, so only the hash is used.
+    assert "$ep" not in writer.render([analyze_bytes(image(hot=True))])

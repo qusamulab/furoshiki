@@ -13,16 +13,14 @@ from __future__ import annotations
 import hashlib
 import io
 import zipfile
-import zlib
 
 from ...entropy import shannon
 from ...errors import UnsupportedFormatError
+from ..zipfiles import MAX_ENTRIES, OPEN_ERRORS, may_open, read_entry
 from . import dex
 from .model import ApkEntry, ApkInfo
 
-ZIP_MAGIC = b"PK\x03\x04"
 MANIFEST = "AndroidManifest.xml"
-MAX_ENTRIES = 20000
 MAX_TOTAL_READ = 256 * 1024 * 1024
 MAX_DEX_READ = 64 * 1024 * 1024
 MAX_LIB_READ = 32 * 1024 * 1024
@@ -35,33 +33,20 @@ class NotAPKError(UnsupportedFormatError):
     pass
 
 
-def _read(zf: zipfile.ZipFile, info: zipfile.ZipInfo, limit: int) -> bytes:
-    try:
-        with zf.open(info) as f:
-            return f.read(limit)
-    except (RuntimeError, zipfile.BadZipFile, NotImplementedError, OSError, EOFError,
-            ValueError, zlib.error):
-        # RuntimeError: "encrypted" flag; others: corrupt / unsupported entries.
-        # A broken entry is treated as empty so the rest of the APK is still analyzed.
-        return b""
-
-
 def is_apk(data: bytes) -> bool:
-    if data[:4] != ZIP_MAGIC:
-        return False
-    if data.count(b"PK\x01\x02") > MAX_ENTRIES:
+    if not may_open(data):
         return False
     try:
         with zipfile.ZipFile(io.BytesIO(data)) as zf:
             return MANIFEST in zf.namelist()
-    except (zipfile.BadZipFile, ValueError, OSError, NotImplementedError):
+    except OPEN_ERRORS:
         return False
 
 
 def parse(data: bytes) -> ApkInfo:
     try:
         zf = zipfile.ZipFile(io.BytesIO(data))
-    except (zipfile.BadZipFile, ValueError, OSError, NotImplementedError) as e:
+    except OPEN_ERRORS as e:
         raise NotAPKError(str(e)) from e
 
     with zf:
@@ -104,7 +89,7 @@ def parse(data: bytes) -> ApkInfo:
             requested = min(info.file_size, limit)
             if requested > remaining:
                 raise NotAPKError("APK read budget exceeded")
-            body = _read(zf, info, limit)
+            body = read_entry(zf, info, limit)
             remaining -= requested
 
             if is_dex:

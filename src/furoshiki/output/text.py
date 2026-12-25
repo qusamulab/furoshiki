@@ -77,6 +77,8 @@ def kind(r: Report) -> str:
         return f"ELF {d.get('machine', '?')}"
     if r.format == "apk":
         return "APK"
+    if r.format == "ipa":
+        return f"IPA {', '.join(d['architectures'])}".rstrip()
     if r.format == "macho":
         return "Mach-O " + ", ".join(d["architectures"])
     return r.format.upper()
@@ -99,7 +101,7 @@ def _verbose_lines(r: Report, style: Style) -> list[str]:
         details = "  ".join(
             f"{k}={fmt_value(v)}"
             for k, v in r.details.items()
-            if k not in ("entropy_map", "change")  # shown above the findings
+            if k not in ("entropy_map", "change", "allowed")  # shown above the findings
         )
         lines.append(style.dim(f"   {details}"))
     if r.regions:
@@ -124,13 +126,15 @@ def render(
         return f"{badge:<10}       {r.path}\n   {style.dim(r.error)}"
 
     badge = style.verdict(f"{label(r.verdict, style.lang).upper():<10}", r.verdict)
-    meta = [kind(r)] + ([", ".join(r.packers)] if r.packers else [])
+    meta = [kind(r)] + [", ".join(names) for names in (r.packers, r.bundlers) if names]
     head = (
         f"{badge} {r.score:>3}{style.bar(r.score, r.verdict)}  {style.bold(r.path)}  "
         + style.dim(f"{style.dot} " + f" {style.dot} ".join(meta))
     )
     lines = [head]
 
+    if r.allowed:
+        lines.append(f"   {label('allowed', style.lang)}: {r.allowed}")
     if "change" in r.details:
         lines.append("   " + change_text(r.details["change"], r.score, style.lang))
     if "entropy_map" in r.details:
@@ -165,10 +169,14 @@ def render_summary(batch: BatchScan, missing: int, seconds: float, style: Style)
     for v in STATUSES:
         if counts.get(v):
             parts.append(style.verdict(f"{counts[v]} {label(v, style.lang)}", v))
+    if batch.allowed:
+        parts.append(style.dim(f"{batch.allowed} {label('allowed', style.lang)}"))
     if skipped:
         parts.append(
             style.dim(
-                f"{skipped} 件をスキップ" if ja else f"{skipped} skipped (not PE/ELF/APK/Mach-O)"
+                f"{skipped} 件をスキップ"
+                if ja
+                else f"{skipped} skipped (not PE/ELF/Mach-O/APK/IPA)"
             )
         )
     if missing:

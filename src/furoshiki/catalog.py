@@ -97,8 +97,19 @@ RULES: dict[str, RuleInfo] = {r.id: r for r in [
     RuleInfo("FR241", "apk", 10,
              "Duplicate ZIP entry names"),
     RuleInfo("FR301", "macho", 30, "Encryption load command with an active cryptid"),
+    RuleInfo("FR302", "macho", 40, "UPX marker (UPX! in header or trailer)"),
     RuleInfo("FR310", "macho", 25, "High-entropy executable segment"),
     RuleInfo("FR320", "macho", 15, "Writable + executable segment"),
+    RuleInfo("FR321", "macho", 20, "Executable segment with no file data (unpack target)"),
+    RuleInfo("FR330", "macho", 25, "Entry point outside every executable segment"),
+    RuleInfo("FR331", "macho", 20, "Entry point in a writable segment"),
+    RuleInfo("FR340", "macho", 15, "Executable that names no dynamic linker or library"),
+    RuleInfo("FR350", "macho", 5, "Executable segment with a non-standard name"),
+    RuleInfo("FR401", "ipa", 35, "Main executable missing or not a valid Mach-O"),
+    RuleInfo("FR410", "ipa", 20,
+             "Framework, library or extension that the Mach-O rules score as packed"),
+    RuleInfo("FR420", "ipa", 15,
+             "Encrypted-looking resources (entropy >= 7.9, not a known compressed format)"),
 ]}
 
 

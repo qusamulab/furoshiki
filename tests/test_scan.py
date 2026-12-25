@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from furoshiki.baseline import compare_reports
+from furoshiki.report import Report
 from furoshiki.scan import BatchScan, collect_files, directory_files
 
 from helpers import FIXTURES, PE_FIXTURES
@@ -58,3 +60,14 @@ def test_directory_walk_does_not_visit_later_subtrees_early(tmp_path, monkeypatc
     assert visited == [tmp_path]
     assert list(files) == []
     assert visited == [tmp_path, later]
+
+
+def test_compare_treats_read_errors_as_changes():
+    clean = Report("a", "pe", "ab", 0, "clean", [], [])
+    error = Report("a", "unknown", "", 0, "error", [], [], error="denied")
+    for old, new, status in (
+        (error, clean, "changed"),
+        (clean, error, "changed"),
+        (error, error, "unchanged"),
+    ):
+        assert compare_reports({"a": old}, {"a": new})["counts"][status] == 1

@@ -13,7 +13,7 @@ from typing import TextIO
 from .arguments import build_parser, parse_arguments, resolve_options
 from .baseline import Baseline
 from .config import DEFAULT_POLICY, Policy
-from .formats import FORMAT_NAMES
+from .formats import FORMAT_NAMES, SUPPORTED
 from .output import DOCUMENT, render_document, render_line
 from .output.labels import label
 from .output.text import Style, render_summary
@@ -72,7 +72,8 @@ def list_rules(style: Style, policy: Policy = DEFAULT_POLICY) -> str:
         lines.append(style.bold(fmt.upper()))
         for r in catalog.values():
             if r.format == fmt:
-                lines.append(f"  {style.dim(r.id)}  +{r.points:<3} {r.check}")
+                off = " (disabled)" if r.id in policy.disable else ""
+                lines.append(f"  {style.dim(r.id)}  +{r.points:<3} {r.check}{off}")
         lines.append("")
     lines.append(style.dim("furoshiki --explain FRxxx for one rule"))
     return "\n".join(lines)
@@ -162,11 +163,18 @@ def main(argv: list[str] | None = None) -> int:
             f"furoshiki: wrote {args.output} ({batch.shown} of {analyzed} files)", file=sys.stderr
         )
 
-    if args.fail_score is not None and batch.max_score >= args.fail_score:
+    if _fails(args, batch, options.policy):
         return EXIT_FAIL_SCORE
     if missing or batch.counts["error"]:
         return EXIT_ERROR
     return EXIT_OK
+
+
+def _fails(args: argparse.Namespace, batch: BatchScan, policy: Policy) -> bool:
+    if args.fail_on_new:
+        threshold = policy.suspicious if args.fail_score is None else args.fail_score
+        return batch.max_new_score >= threshold
+    return args.fail_score is not None and batch.max_score >= args.fail_score
 
 
 def _shows_progress(args: argparse.Namespace, file_count: int) -> bool:
@@ -225,7 +233,7 @@ def _run_scan(
     single_file = len(args.paths) == 1 and len(files) == 1 and not Path(args.paths[0]).is_dir()
     if single_file and batch.counts["unsupported"]:
         print(
-            f"furoshiki: {files[0]}: unsupported format (expected PE, ELF, Mach-O or APK)",
+            f"furoshiki: {files[0]}: unsupported format (expected {SUPPORTED})",
             file=sys.stderr,
         )
     if document:

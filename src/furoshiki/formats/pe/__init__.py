@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ...report import Region, perms
+from .. import bundlers
 from ..base import ENTRY_BYTES, FormatResult
 from .model import PEInfo
 from .parser import NotPEError, parse
@@ -29,6 +30,11 @@ class _PE:
                 "authenticode": info.authenticode,
                 "dotnet": info.is_dotnet,
                 "entry_bytes": info.ep_bytes[:ENTRY_BYTES].hex() or None,
+                **bundlers.details(
+                    bundlers.identify_pe(
+                        info.data, info.payload_offset, {s.name for s in info.sections}
+                    )
+                ),
             },
         )
 

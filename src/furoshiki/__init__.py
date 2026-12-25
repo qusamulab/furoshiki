@@ -1,4 +1,4 @@
-"""furoshiki: static packer / obfuscation detector for PE, ELF, Mach-O and APK files.
+"""furoshiki: static packer / obfuscation detector for PE, ELF, Mach-O, APK and IPA files.
 
 The tool only *reads* files. It never executes samples.
 """

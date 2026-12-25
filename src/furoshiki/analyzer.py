@@ -53,8 +53,12 @@ def analyze_bytes(
         hit = rule.match(data, fmt.name)
         if hit:
             result.findings.append(hit)
+    result.findings = [f for f in result.findings if f.rule_id not in policy.disable]
     if policy.entropy_map:
         result.details["entropy_map"] = profile(data)
+    reason = policy.allowed_reason(result.sha256)
+    if reason:
+        result.details["allowed"] = reason
     report = build_report(result, fmt.name, path, policy)
     if cache_dir:
         cache.save(file, report)

@@ -34,7 +34,7 @@ class Region:
 @dataclass
 class Report:
     path: str
-    format: str  # "pe" | "elf" | "apk" | "macho"
+    format: str  # "pe" | "elf" | "apk" | "macho" | "ipa"
     sha256: str
     score: int
     verdict: str
@@ -43,6 +43,16 @@ class Report:
     regions: list[Region] = field(default_factory=list)
     details: dict = field(default_factory=dict)  # format-specific extras
     error: str | None = None
+
+    @property
+    def allowed(self) -> str | None:
+        """Reason from the allow list. The score and findings stay visible."""
+        return self.details.get("allowed")
+
+    @property
+    def bundlers(self) -> list[str]:
+        """Installer or application bundler. Informational, never scored."""
+        return self.details.get("bundler", [])
 
     def to_dict(self) -> dict:
         d = asdict(self)
